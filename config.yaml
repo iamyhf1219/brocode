@@ -1,0 +1,52 @@
+mode: paper
+symbols:
+  - BTC/USDT
+  - ETH/USDT
+timeframes:
+  - 1m
+  - 5m
+  - 15m
+api_key: ""
+api_secret: ""
+warmup_bars: 200
+cooldown_bars: 1
+dashboard_port: 8080
+
+# HTTP 代理（GFW 环境下访问 Binance API 必配）
+proxy: "http://127.0.0.1:7890"
+# 币安 Square 热度监控
+square_enabled: true
+square_interval: 60  # 轮询间隔（秒）
+
+strategies:
+  - name: ema_cross
+    enabled: true
+    params:
+      fast_period: 9
+      slow_period: 21
+      timeframe: 15m
+  - name: heat
+    enabled: true
+    params:
+      timeframe: 5m
+      vol_multiplier: 2.0
+  - name: event
+    enabled: true
+    params:
+      timeframe: 15m
+      breakout_pct: 2.0
+  - name: square_sentiment
+    enabled: true
+    params:
+      bullish_threshold: 0.5     # 看多分数阈值
+      bearish_threshold: -0.5    # 看空分数阈值
+      min_mentions: 3            # 最少提及次数（过滤噪音）
+      spike_multiplier: 3.0      # 提及突增倍数
+      cooldown_seconds: 120      # 同向信号冷却时间
+
+risk:
+  max_position_size: 0.1
+  max_total_exposure: 0.5
+  max_daily_loss: 0.05
+  circuit_breaker_pct: 0.02
+  slippage_tolerance: 0.005
