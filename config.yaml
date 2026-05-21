@@ -1,3 +1,4 @@
+# === 模式: paper(本地模拟) / testnet(币安沙盒) / live(实盘) ===
 mode: paper
 symbols:
   - BTC/USDT
@@ -6,6 +7,10 @@ timeframes:
   - 1m
   - 5m
   - 15m
+
+# === API 密钥 ===
+# testnet 模式: 去 https://testnet.binance.vision/ 登录 GitHub 生成密钥
+# live 模式:   在 Binance 主站创建 API Key（只开现货+交易权限，勿开提现）
 api_key: ""
 api_secret: ""
 warmup_bars: 200
@@ -50,3 +55,37 @@ risk:
   max_daily_loss: 0.05
   circuit_breaker_pct: 0.02
   slippage_tolerance: 0.005
+
+# === 信号融合权重（可被进化层自适应调整）===
+fusion:
+  weights:
+    ema_cross: 0.30
+    heat: 0.40
+    event: 0.30
+    square_sentiment: 0.00   # 现货下独立触发，不参与融合投票
+  entry_diff: 0.15
+  min_weight: 0.2
+  exit_threshold: 0.3
+
+# === 仓位计算（风险导向）===
+sizing:
+  risk_per_trade: 0.15       # 单笔风险占资金比例
+  atr_period: 14
+  atr_timeframe: 15m
+  stop_atr_multiplier: 1.5
+
+# === 退出控制 ===
+exit:
+  trailing_stop_pct: 0.03
+  atr_stop_enabled: true
+
+# === 进化层 ===
+optimizer:
+  enabled: true
+  review_interval: 10         # 每N笔交易优化一次
+
+protector:
+  enabled: true
+  max_consecutive_losses: 3   # 连续亏损阈值
+  risk_decay: 0.8             # 每次降风险倍数
+  risk_recovery: 1.05         # 每次恢复倍数

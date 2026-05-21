@@ -18,12 +18,14 @@ class Exchange:
         ccxt_opts = {
             "apiKey": config.api_key,
             "secret": config.api_secret,
-            "enableRateLimit": True,         # 自动遵守交易所频率限制
+            "enableRateLimit": True,
             "options": {"defaultType": "spot"},
         }
         if getattr(config, "proxy", ""):
             ccxt_opts["httpProxy"] = config.proxy
         self.exchange = ccxt.binance(ccxt_opts)
+        if getattr(config, "mode", "live") == "testnet":
+            self.exchange.set_sandbox_mode(True)
 
     def _cid(self, strategy: str) -> str:
         """生成唯一 clientOrderId：brocode-策略-时间戳-随机数"""

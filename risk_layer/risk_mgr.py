@@ -12,7 +12,10 @@ class RiskManager:
         self.config = config.risk
         self.app_state = app_state
         self.daily_pnl = 0.0
-        self.initial_balance = 0.0
+
+    @property
+    def initial_balance(self) -> float:
+        return self.app_state.initial_balance
 
     async def check_signal(self, signal: dict) -> bool:
         """
@@ -23,13 +26,15 @@ class RiskManager:
         symbol = signal["symbol"]
         direction = signal["direction"]
 
-        # 平仓指令不经过风控（止损/止盈/手动平仓必须执行）
-        if direction == "close":
+        # 平仓/退出指令不经过风控（止损/止盈/手动平仓必须执行）
+        if direction in ("close", "exit_long", "exit_short"):
             return True
 
+        balance = self.initial_balance
+
         # --- 一级：日亏损上限 ---
-        if self.initial_balance > 0:
-            daily_loss_pct = -self.daily_pnl / self.initial_balance
+        if balance > 0:
+            daily_loss_pct = -self.daily_pnl / balance
             if daily_loss_pct > self.config.max_daily_loss:
                 raise RiskBlockError(f"日亏损超限: {daily_loss_pct:.2%}")
 
@@ -38,15 +43,15 @@ class RiskManager:
             abs(p.size * p.entry_price)
             for p in self.app_state.positions.values()
         )
-        if self.initial_balance > 0:
-            exposure_pct = total_exposure / self.initial_balance
+        if balance > 0:
+            exposure_pct = total_exposure / balance
             if exposure_pct > self.config.max_total_exposure:
                 raise RiskBlockError(f"总敞口超限: {exposure_pct:.2%}")
 
         # --- 三级：单币仓位上限 ---
         pos = self.app_state.positions.get(symbol)
-        if pos and self.initial_balance > 0:
-            pos_size = abs(pos.size * pos.entry_price) / self.initial_balance
+        if pos and balance > 0:
+            pos_size = abs(pos.size * pos.entry_price) / balance
             # 同向加仓检查
             if pos_size >= self.config.max_position_size and direction == pos.side:
                 raise RiskBlockError(f"{symbol} 仓位超限: {pos_size:.2%}")

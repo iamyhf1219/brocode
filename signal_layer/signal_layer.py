@@ -10,6 +10,7 @@
 """
 
 import asyncio
+import time
 from shared.message import Message, MsgType
 from shared.app_state import AppState
 from data_layer.kline_engine import KlineEngine
@@ -36,7 +37,7 @@ class SignalLayer:
                 break
         # Fusion 管理 K 线类策略（趋势/热度/事件）
         kline_strategies = [s for s in self.strategies if s.name != "square_sentiment"]
-        self.fusion = SignalFusion(kline_strategies, config.cooldown_bars, app_state)
+        self.fusion = SignalFusion(kline_strategies, config, app_state)
 
     def _init_strategies(self) -> list[BaseStrategy]:
         """根据 config.yaml 的 strategies 段实例化策略"""
@@ -61,21 +62,33 @@ class SignalLayer:
         return strategies
 
     async def run(self):
-        """主循环：双通道消费"""
+        """主循环：双通道消费（K线 + Square情绪）"""
+        import logging
+        logger = logging.getLogger(__name__)
+        kline_count = 0
         while True:
             msg = await self.kline_queue.get()
             if msg.type == MsgType.SHUTDOWN:
                 break
-            if msg.type != MsgType.KLINE:
-                continue
 
             # === 通道 1：Square 情绪数据（不经过 KlineEngine）===
-            if msg.source == "square_mon":
+            if msg.type == MsgType.SENTIMENT:
                 await self._handle_square(msg)
+                continue
+
+            if msg.type != MsgType.KLINE:
                 continue
 
             # === 通道 2：K 线数据（喂入引擎 → 策略）===
             self.engine.ingest(msg.payload)
+            kline_count += 1
+            if kline_count % 60 == 0:
+                logger.info(
+                    f"已处理 {kline_count} 根K线 | %s %s 收 %s",
+                    msg.payload["symbol"], msg.payload["timeframe"],
+                    msg.payload["close"],
+                )
+
             symbol = msg.payload["symbol"]
 
             # 只对暖机完成的 symbol 评估
@@ -107,6 +120,17 @@ class SignalLayer:
             return
         payload = msg.payload
         symbol = payload["symbol"]
+
+        # 存储热度数据到 AppState → Dashboard 实时展示
+        async with self.app_state.lock:
+            self.app_state.square_sentiments[symbol] = {
+                "score": payload["score"],
+                "mentions": payload["mentions"],
+                "bullish": payload["bullish"],
+                "bearish": payload["bearish"],
+                "timestamp": payload.get("timestamp", time.time()),
+            }
+
         sig = self.square_strategy.ingest_square_data(
             symbol=symbol,
             score=payload["score"],

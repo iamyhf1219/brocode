@@ -41,3 +41,44 @@ class HeatStrategy(BaseStrategy):
             strategy="heat",
             reason=f"放量 {ratio:.1f}x",
         )
+
+    async def evaluate_exit(self, symbol: str, engine: KlineEngine,
+                            position) -> Signal | None:
+        """热度反转退出：量价方向逆转或热度消退"""
+        if position is None:
+            return None
+        tf = self.params.get("timeframe", "5m")
+
+        if not engine.is_warm(symbol, tf):
+            return None
+
+        volumes = engine.volumes(symbol, tf, 50)
+        closes = engine.closes(symbol, tf, 2)
+        if len(volumes) < 20 or len(closes) < 2:
+            return None
+
+        ref_vols = volumes[-20:-1]
+        avg_vol = sum(ref_vols) / len(ref_vols)
+        last_vol = volumes[-1]
+        last_close, prev_close = closes[-1], closes[-2]
+        current_dir = "long" if last_close > prev_close else "short"
+
+        # 方向逆转：持仓方向与量价方向相反
+        if (position.side == "long" and current_dir == "short") or \
+           (position.side == "short" and current_dir == "long"):
+            return Signal(
+                symbol=symbol,
+                direction=f"exit_{position.side}",
+                confidence=0.5, strategy="heat",
+                reason=f"热度反转 量价转{'多' if current_dir == 'long' else '空'}",
+            )
+
+        # 热度消退：量缩回均值以下
+        if last_vol < avg_vol:
+            return Signal(
+                symbol=symbol,
+                direction=f"exit_{position.side}",
+                confidence=0.45, strategy="heat",
+                reason="热度消退 量缩回均量以下",
+            )
+        return None

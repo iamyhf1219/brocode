@@ -113,3 +113,17 @@ class KlineEngine:
             return 100.0
         rs = avg_gain / avg_loss
         return 100.0 - (100.0 / (1.0 + rs))
+
+    def atr(self, symbol: str, timeframe: str, period: int = 14) -> float:
+        """平均真实波幅 (ATR)，返回最新值"""
+        bars = self.get_bars(symbol, timeframe, period + 1)
+        if len(bars) < period + 1:
+            return 0.0
+        tr_list = []
+        for i in range(1, len(bars)):
+            high = bars[i][2]
+            low = bars[i][3]
+            prev_close = bars[i - 1][4]
+            tr = max(high - low, abs(high - prev_close), abs(low - prev_close))
+            tr_list.append(tr)
+        return sum(tr_list) / len(tr_list)

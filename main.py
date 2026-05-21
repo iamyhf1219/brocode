@@ -54,6 +54,8 @@ async def backfill_kline_engine(config, engine):
         if config.proxy:
             ccxt_opts["proxies"] = {"http": config.proxy, "https": config.proxy}
         rest = ccxt.binance(ccxt_opts)
+        if config.mode == "testnet":
+            rest.set_sandbox_mode(True)
         total = 0
         try:
             for symbol in config.symbols:
@@ -77,6 +79,11 @@ async def backfill_kline_engine(config, engine):
 async def reconcile(config, exec_layer):
     """启动时从交易所重建持仓/挂单状态"""
     await exec_layer.reconcile()
+    balance = exec_layer.app_state.initial_balance
+    if balance > 0:
+        logger.info(f"账户余额: {balance:,.2f} USDT")
+    else:
+        logger.info("账户余额: 待获取")
     logger.info("持仓/挂单状态重建完成")
 
 
@@ -128,8 +135,10 @@ async def main():
         data_layer.kline_engine, app_state,
     )
     risk_layer = RiskLayer(config, signal_queue, order_queue, app_state)
-    exec_layer = ExecLayer(config, order_queue, trade_queue, app_state)
-    evo_layer = EvoLayer(trade_queue, param_queue, app_state)
+    exec_layer = ExecLayer(config, order_queue, trade_queue, app_state,
+                          kline_engine=data_layer.kline_engine)
+    evo_layer = EvoLayer(trade_queue, param_queue, app_state,
+                        config=config, strategies=signal_layer.strategies)
 
     # 回填历史 K 线（不阻塞事件循环）
     logger.info("正在回填历史 K 线...")
@@ -161,7 +170,8 @@ async def main():
     def _start_dashboard():
         import uvicorn
         from dashboard.app import app as dash_app, set_app_state
-        set_app_state(app_state)
+        set_app_state(app_state, engine=data_layer.kline_engine,
+                      signal_queue=signal_queue)
         uvicorn.run(dash_app, host="0.0.0.0", port=config.dashboard_port,
                     log_level="warning")
 
@@ -180,8 +190,11 @@ async def main():
             # Square 热度监控（独立协程）
             if data_layer.square_mon:
                 tg.create_task(data_layer.square_mon.run(), name="square")
-    except* Exception as e:
-        logger.error(f"异常退出: {e}")
+    except* Exception as eg:
+        import traceback
+        for exc in eg.exceptions:
+            logger.error(f"任务异常: {type(exc).__name__}: {exc}")
+            logger.error(traceback.format_exc())
         await _do_shutdown()
 
 

@@ -27,8 +27,46 @@ class RiskConfig:
 
 
 @dataclass
+class FusionConfig:
+    weights: dict = field(default_factory=lambda: {
+        "ema_cross": 0.30, "heat": 0.40, "event": 0.30, "square_sentiment": 0.00,
+    })
+    entry_diff: float = 0.15
+    min_weight: float = 0.2
+    exit_threshold: float = 0.3
+
+
+@dataclass
+class SizingConfig:
+    risk_per_trade: float = 0.15
+    atr_period: int = 14
+    atr_timeframe: str = "15m"
+    stop_atr_multiplier: float = 1.5
+
+
+@dataclass
+class ExitConfig:
+    trailing_stop_pct: float = 0.03
+    atr_stop_enabled: bool = True
+
+
+@dataclass
+class OptimizerConfig:
+    enabled: bool = True
+    review_interval: int = 10
+
+
+@dataclass
+class ProtectorConfig:
+    enabled: bool = True
+    max_consecutive_losses: int = 3
+    risk_decay: float = 0.8
+    risk_recovery: float = 1.05
+
+
+@dataclass
 class Config:
-    mode: str = "paper"
+    mode: str = "paper"  # paper / testnet / live
     symbols: list[str] = field(default_factory=list)
     timeframes: list[str] = field(default_factory=lambda: ["1m", "5m", "15m"])
     api_key: str = ""
@@ -44,6 +82,13 @@ class Config:
     square_interval: int = 60
     # 止损默认百分比
     default_stop_loss_pct: float = 0.02
+    # 信号融合 + 仓位 + 退出
+    fusion: FusionConfig = field(default_factory=FusionConfig)
+    sizing: SizingConfig = field(default_factory=SizingConfig)
+    exit: ExitConfig = field(default_factory=ExitConfig)
+    # 进化层
+    optimizer: OptimizerConfig = field(default_factory=OptimizerConfig)
+    protector: ProtectorConfig = field(default_factory=ProtectorConfig)
 
 
 def _populate_dataclass(cls, raw: dict) -> object:

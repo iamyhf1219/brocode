@@ -1,9 +1,9 @@
 """
-信号融合层 — 收集多策略信号，进行排名、冷却和冲突消解。
+信号融合层 — 加权投票 + entry/exit 双阈值判定。
 
-优化点：
-- Fusion 自身管理冷却（不与策略层 BaseStrategy._cooldowns 重复）
-- 融合通过 SignalFusion._fuse 统一出口，策略自身的 cooldown 仅用于单策略限频
+- 各策略按权重投票，产出 long/short/exit_long/exit_short
+- 权重可由进化层自适应调整（热更新）
+- exit 信号优先于 entry 信号
 """
 
 import time
@@ -12,16 +12,37 @@ from shared.app_state import Signal, AppState
 
 
 class SignalFusion:
-    def __init__(self, strategies: list, cooldown_bars: int = 1,
-                 app_state: AppState = None):
+    def __init__(self, strategies: list, config, app_state: AppState = None):
         self.strategies = strategies
-        self.cooldown_seconds = cooldown_bars * 60
         self.app_state = app_state
+        self.cooldown_seconds = config.cooldown_bars * 60
+
+        fusion_cfg = getattr(config, "fusion", None)
+        if fusion_cfg:
+            self.weights = dict(fusion_cfg.weights)
+            self.entry_diff = fusion_cfg.entry_diff
+            self.min_weight = fusion_cfg.min_weight
+            self.exit_threshold = fusion_cfg.exit_threshold
+        else:
+            self.weights = {
+                "ema_cross": 0.30, "heat": 0.40, "event": 0.30,
+                "square_sentiment": 0.00,
+            }
+            self.entry_diff = 0.15
+            self.min_weight = 0.2
+            self.exit_threshold = 0.3
+
         self._cooldowns: dict[str, float] = {}
 
+    def update_weights(self, weights: dict):
+        """热更新权重（由进化层调用）"""
+        self.weights.update(weights)
+
     async def process(self, symbol: str, engine: KlineEngine) -> list[Signal]:
-        """对单个 symbol 运行所有策略，收集并融合信号"""
+        """对单个 symbol 运行所有策略，收集 entry + exit 信号后融合"""
         signals = []
+        exit_signals = []
+
         for st in self.strategies:
             try:
                 sig = await st.evaluate(symbol, engine)
@@ -29,10 +50,69 @@ class SignalFusion:
                     signals.append(sig)
             except Exception:
                 pass
-        return self._fuse(symbol, signals)
 
-    def _fuse(self, symbol: str, signals: list[Signal]) -> list[Signal]:
-        """融合 + 冷却 + 冲突消解"""
+        # 收集策略自身的退出信号
+        pos = None
+        if self.app_state is not None:
+            async with self.app_state.lock:
+                pos = self.app_state.positions.get(symbol)
+
+        if pos is not None:
+            for st in self.strategies:
+                try:
+                    exit_sig = await st.evaluate_exit(symbol, engine, pos)
+                    if exit_sig is not None:
+                        exit_signals.append(exit_sig)
+                except Exception:
+                    pass
+
+        return self._fuse(symbol, signals, exit_signals)
+
+    def _current_weights(self) -> dict:
+        """读取当前权重（优先使用 AppState 中的自适应权重）"""
+        if self.app_state is not None and self.app_state.fusion_weights:
+            return self.app_state.fusion_weights
+        return self.weights
+
+    def _fuse(self, symbol: str, signals: list[Signal],
+              exit_signals: list[Signal] = None) -> list[Signal]:
+        """加权融合 + 冷却 + entry/exit 判定"""
+        if exit_signals is None:
+            exit_signals = []
+
+        # --- 策略退出信号优先（最高优先级，不受冷却限制）---
+        if exit_signals:
+            weights = self._current_weights()
+            exit_long_weight = 0.0
+            exit_short_weight = 0.0
+            for s in exit_signals:
+                w = weights.get(s.strategy, 0.10)
+                if s.direction == "exit_long":
+                    exit_long_weight += w * s.confidence
+                elif s.direction == "exit_short":
+                    exit_short_weight += w * s.confidence
+
+            if exit_long_weight >= 0.2:
+                self._cooldowns[symbol] = time.time()
+                winner = max(exit_signals,
+                             key=lambda s: s.confidence * weights.get(s.strategy, 0.10))
+                return [Signal(
+                    symbol=symbol, direction="exit_long",
+                    confidence=min(1.0, exit_long_weight),
+                    strategy="fusion",
+                    reason=f"[策略退出] {winner.reason} (exit_w={exit_long_weight:.2f})",
+                )]
+            if exit_short_weight >= 0.2:
+                self._cooldowns[symbol] = time.time()
+                winner = max(exit_signals,
+                             key=lambda s: s.confidence * weights.get(s.strategy, 0.10))
+                return [Signal(
+                    symbol=symbol, direction="exit_short",
+                    confidence=min(1.0, exit_short_weight),
+                    strategy="fusion",
+                    reason=f"[策略退出] {winner.reason} (exit_w={exit_short_weight:.2f})",
+                )]
+
         if not signals:
             return []
 
@@ -41,23 +121,64 @@ class SignalFusion:
         if time.time() - last < self.cooldown_seconds:
             return []
 
-        # 按方向分组并加权
-        long_conf = sum(s.confidence for s in signals if s.direction == "long")
-        short_conf = sum(s.confidence for s in signals if s.direction == "short")
+        # 加权求和
+        weights = self._current_weights()
+        long_weight = 0.0
+        short_weight = 0.0
+        for s in signals:
+            w = weights.get(s.strategy, 0.10)
+            if s.direction == "long":
+                long_weight += w * s.confidence
+            elif s.direction == "short":
+                short_weight += w * s.confidence
 
-        # 选总置信度高的一侧，保留最高分信号
-        winner = None
-        if long_conf > short_conf:
+        total_weight = long_weight + short_weight
+        diff = long_weight - short_weight
+
+        # 当前持仓方向
+        pos = None
+        if self.app_state is not None:
+            pos = self.app_state.positions.get(symbol)
+
+        # 退出信号判定（优先级高于开仓）
+        if pos is not None:
+            if pos.side == "long" and short_weight >= self.exit_threshold:
+                self._cooldowns[symbol] = time.time()
+                reason = f"融合退出 long_weight={long_weight:.2f} short_weight={short_weight:.2f}"
+                return [Signal(
+                    symbol=symbol, direction="exit_long",
+                    confidence=min(1.0, short_weight),
+                    strategy="fusion", reason=reason,
+                )]
+            if pos.side == "short" and long_weight >= self.exit_threshold:
+                self._cooldowns[symbol] = time.time()
+                reason = f"融合退出 long_weight={long_weight:.2f} short_weight={short_weight:.2f}"
+                return [Signal(
+                    symbol=symbol, direction="exit_short",
+                    confidence=min(1.0, long_weight),
+                    strategy="fusion", reason=reason,
+                )]
+
+        # 开仓判定
+        if total_weight < self.min_weight:
+            return []
+
+        if diff > self.entry_diff and long_weight >= self.min_weight:
+            self._cooldowns[symbol] = time.time()
             winner = max(
                 (s for s in signals if s.direction == "long"),
-                key=lambda s: s.confidence, default=None)
-        elif short_conf > long_conf:
+                key=lambda s: s.confidence)
+            winner.confidence = min(1.0, long_weight)
+            winner.reason = f"[融合] {winner.reason} (long={long_weight:.2f} short={short_weight:.2f})"
+            return [winner]
+
+        if diff < -self.entry_diff and short_weight >= self.min_weight:
+            self._cooldowns[symbol] = time.time()
             winner = max(
                 (s for s in signals if s.direction == "short"),
-                key=lambda s: s.confidence, default=None)
-
-        if winner is not None:
-            winner.confidence = min(1.0, max(long_conf, short_conf))
-            self._cooldowns[symbol] = time.time()
+                key=lambda s: s.confidence)
+            winner.confidence = min(1.0, short_weight)
+            winner.reason = f"[融合] {winner.reason} (long={long_weight:.2f} short={short_weight:.2f})"
             return [winner]
+
         return []

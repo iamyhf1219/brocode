@@ -44,3 +44,8 @@ class BaseStrategy(ABC):
     def set_cooldown(self, symbol: str):
         """记录本次信号触发时间，锁定冷却期"""
         self._cooldowns[symbol] = time.time()
+
+    async def evaluate_exit(self, symbol: str, engine: KlineEngine,
+                            position) -> Signal | None:
+        """评估是否应退出当前持仓。默认返回 None（子类可选实现）。"""
+        return None

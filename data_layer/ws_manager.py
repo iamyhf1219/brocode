@@ -16,8 +16,8 @@ from shared.message import Message, MsgType
 
 logger = logging.getLogger(__name__)
 
-# Binance WS 端点
-WS_BASE = "wss://stream.binance.com:9443/stream"
+# Binance WS 端点（行情数据公开，testnet 不提供行情流，统一走正式线）
+WS_LIVE = "wss://stream.binance.com:9443/stream"
 
 
 class WSManager:
@@ -40,7 +40,8 @@ class WSManager:
             for tf in self.config.timeframes:
                 streams.append(f"{symbol_id}@kline_{tf}")
 
-        url = f"{WS_BASE}?streams={'/'.join(streams)}"
+        # 行情 WebSocket 始终走公开线（testnet 不提供行情流）
+        url = f"{WS_LIVE}?streams={'/'.join(streams)}"
         logger.info(f"WS 订阅 {len(streams)} 个流: {streams}")
 
         self._session = aiohttp.ClientSession()

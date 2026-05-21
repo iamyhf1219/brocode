@@ -101,7 +101,7 @@ class SquareMonitor:
                         now_ms = int(time.time() * 1000)
                         for symbol, score in sentiment.items():
                             await self.queue.put(Message(
-                                type=MsgType.KLINE,
+                                type=MsgType.SENTIMENT,
                                 payload={
                                     "symbol": symbol,
                                     "source": "square_mon",

@@ -34,11 +34,14 @@ class OrderManager:
 
     def __init__(self, exchange, app_state: AppState,
                  slippage_tolerance: float = 0.005,
-                 size_ratio: float = None):
+                 size_ratio: float = None, kline_engine=None,
+                 sizing_config=None):
         self.exchange = exchange
         self.app_state = app_state
         self.slippage = slippage_tolerance
         self.size_ratio = size_ratio or self.DEFAULT_SIZE_RATIO
+        self.kline_engine = kline_engine
+        self.sizing = sizing_config
         self.active_orders: dict[str, dict] = {}
         self.dead_letter: list[dict] = []
         self._monitor_tasks: dict[str, asyncio.Task] = {}
@@ -55,28 +58,39 @@ class OrderManager:
                 )
             """)
 
-    async def submit_signal(self, signal: dict):
-        """处理风控层通过的信号 → 下单"""
+    @staticmethod
+    def _dir_to_side(direction: str) -> str:
+        """long → buy, short → sell, exit_long → sell, exit_short → buy"""
+        if direction in ("long", "exit_short"):
+            return "buy"
+        return "sell"
+
+    async def submit_signal(self, signal: dict) -> dict | None:
+        """处理风控层通过的信号 → 下单，返回成交记录（paper 模式立即成交）"""
         symbol = signal["symbol"]
         direction = signal["direction"]
         strategy = signal.get("strategy", "")
 
-        if direction == "close":
+        if direction in ("close", "exit_long", "exit_short"):
             await self._close_position(symbol)
-            return
+            return None
+
+        side = self._dir_to_side(direction)
 
         try:
             amount = await self._calc_order_size(symbol, signal.get("confidence", 0.5))
             if amount <= 0:
-                return
+                return None
 
             if signal.get("order_type") == "limit":
                 order = await self.exchange.create_limit_order(
-                    symbol, direction, amount, signal["limit_price"], strategy)
+                    symbol, side, amount, signal["limit_price"], strategy)
             else:
                 order = await self.exchange.create_market_order(
-                    symbol, direction, amount, strategy)
+                    symbol, side, amount, strategy)
 
+            order["reason"] = signal.get("reason", "")
+            order["strategy"] = strategy
             self.active_orders[order["id"]] = order
             # 限价单需后台监控超时
             if order.get("status") == "open":
@@ -84,8 +98,11 @@ class OrderManager:
                     self._monitor_order(order["id"], symbol))
                 self._monitor_tasks[order["id"]] = task
 
+            return order
+
         except OrderError as e:
             self._record_dead_letter(signal, str(e))
+            return None
 
     async def _close_position(self, symbol: str):
         """平掉指定 symbol 的当前仓位"""
@@ -101,17 +118,46 @@ class OrderManager:
                 {"action": "close", "symbol": symbol}, str(e))
 
     async def _calc_order_size(self, symbol: str, confidence: float) -> float:
-        """计算下单量 = 可用余额 × 比例 × 信心度 / 当前价"""
+        """
+        计算下单量。
+        若配置了 ATR 风控则按 risk_per_trade / ATR 计算；
+        否则回退到固定比例公式。
+        """
+        price = await self._get_price(symbol)
+        if price <= 0:
+            return 0
+
+        if self.sizing is not None and self.kline_engine is not None:
+            balance = await self.exchange.fetch_balance()
+            free = balance.get("free", balance.get("USDT", {}))
+            if isinstance(free, dict):
+                free = free.get("USDT", 0) or 0
+            capital = float(free)
+
+            atr = self.kline_engine.atr(
+                symbol, self.sizing.atr_timeframe, self.sizing.atr_period)
+            if atr > 0:
+                risk_pct = self.app_state.risk_per_trade
+                risk_capital = capital * risk_pct * confidence
+                stop_distance = atr * self.sizing.stop_atr_multiplier
+                amount = risk_capital / stop_distance
+                # 现货下单量上限：风险资金 / 当前价
+                max_amount = risk_capital / price
+                return min(amount, max_amount)
+
+        # 回退：固定比例公式（使用 AppState 的 risk_per_trade）
         balance = await self.exchange.fetch_balance()
         free = balance.get("free", balance.get("USDT", {}))
         if isinstance(free, dict):
             free = free.get("USDT", 0) or 0
-        price = await self._get_price(symbol)
-        if price <= 0:
-            return 0
-        return float(free) * self.size_ratio * confidence / price
+        return float(free) * self.app_state.risk_per_trade * confidence / price
 
     async def _get_price(self, symbol: str) -> float:
+        # paper 模式优先从 KlineEngine 拿最新价（避免 PaperExchange._last_price 为 0）
+        if self.kline_engine is not None:
+            closes = self.kline_engine.closes(symbol, "1m", 1)
+            if closes:
+                return closes[-1]
         ticker = await self.exchange.fetch_ticker(symbol)
         return ticker.get("last", 0) or 0
 

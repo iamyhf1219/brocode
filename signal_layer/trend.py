@@ -53,3 +53,37 @@ class EMATrendStrategy(BaseStrategy):
                 reason=f"死叉 {fast}/{slow} {tf}",
             )
         return None
+
+    async def evaluate_exit(self, symbol: str, engine: KlineEngine,
+                            position) -> Signal | None:
+        """趋势衰竭退出：持仓方向与交叉方向相反时触发"""
+        if position is None:
+            return None
+        fast = self.params.get("fast_period", 9)
+        slow = self.params.get("slow_period", 21)
+        tf = self.params.get("timeframe", "15m")
+
+        if not engine.is_warm(symbol, tf):
+            return None
+        closes = engine.closes(symbol, tf, slow * 3)
+        if len(closes) < slow + 1:
+            return None
+
+        ema_fast = engine.ema(closes, fast)
+        ema_slow = engine.ema(closes, slow)
+        prev_fast, curr_fast = ema_fast[-2], ema_fast[-1]
+        prev_slow, curr_slow = ema_slow[-2], ema_slow[-1]
+
+        if position.side == "long" and prev_fast >= prev_slow and curr_fast < curr_slow:
+            return Signal(
+                symbol=symbol, direction="exit_long",
+                confidence=0.6, strategy="ema_cross",
+                reason=f"趋势衰竭 死叉 {fast}/{slow} {tf}",
+            )
+        if position.side == "short" and prev_fast <= prev_slow and curr_fast > curr_slow:
+            return Signal(
+                symbol=symbol, direction="exit_short",
+                confidence=0.6, strategy="ema_cross",
+                reason=f"趋势衰竭 金叉 {fast}/{slow} {tf}",
+            )
+        return None

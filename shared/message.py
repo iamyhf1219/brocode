@@ -6,6 +6,7 @@ import time
 
 class MsgType(StrEnum):
     KLINE = "kline"
+    SENTIMENT = "sentiment"
     SIGNAL = "signal"
     ORDER_CMD = "order_cmd"
     ORDER_UPDATE = "order_update"
