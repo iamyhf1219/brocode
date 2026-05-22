@@ -135,6 +135,8 @@ class OrderManager:
             if isinstance(free, dict):
                 free = free.get("USDT", 0) or 0
             capital = float(free)
+            if capital < 10:
+                return 0
 
             atr = self.kline_engine.atr(
                 symbol, self.sizing.atr_timeframe, self.sizing.atr_period)
@@ -152,7 +154,10 @@ class OrderManager:
         free = balance.get("free", balance.get("USDT", {}))
         if isinstance(free, dict):
             free = free.get("USDT", 0) or 0
-        return float(free) * self.app_state.risk_per_trade * confidence / price
+        capital = float(free)
+        if capital < 10:
+            return 0
+        return capital * self.app_state.risk_per_trade * confidence / price
 
     async def _get_price(self, symbol: str) -> float:
         # paper 模式优先从 KlineEngine 拿最新价（避免 PaperExchange._last_price 为 0）

@@ -144,5 +144,5 @@ class StopLossManager:
             ))
             del self.app_state.positions[symbol]
             logger.info(f"止损触发 {symbol} {pos.side} @ {stop_price:.2f}")
-        except Exception:
-            pass
+        except Exception as e:
+            logger.error(f"止损执行失败 {symbol} {pos.side}: {e}")
