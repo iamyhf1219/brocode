@@ -82,8 +82,8 @@ class WSManager:
         stream_name = data.get("stream", "")
         kline_data = data.get("data", {})
 
-        if not stream_name.endswith("@kline_1m") and "_" not in stream_name:
-            pass  # 非 kline 消息忽略
+        if "@kline_" not in stream_name:
+            return
 
         k = kline_data.get("k", {})
         if not k:

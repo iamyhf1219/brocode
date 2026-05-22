@@ -42,6 +42,8 @@ class ExecLayer:
             exit_config=exit_cfg, kline_engine=kline_engine)
         self.portfolio_tracker = PortfolioTracker(
             app_state, self.exchange, kline_engine=kline_engine)
+        self._stop_task = None
+        self._tracker_task = None
 
     async def reconcile(self):
         """启动时重建：拉取余额 + 持仓 + 活跃订单"""
@@ -70,8 +72,8 @@ class ExecLayer:
 
     async def run(self):
         # 后台协程：止损巡检 + 资产跟踪
-        asyncio.create_task(self.stop_loss.run())
-        asyncio.create_task(self.portfolio_tracker.run())
+        self._stop_task = asyncio.create_task(self.stop_loss.run())
+        self._tracker_task = asyncio.create_task(self.portfolio_tracker.run())
 
         while True:
             msg = await self.order_queue.get()
@@ -81,20 +83,29 @@ class ExecLayer:
                 continue
             trade = await self.order_mgr.submit_signal(msg.payload)
             if trade is not None:
-                # 成交 → 推送 trade_queue（进化层消费）+ 更新持仓状态
-                await self.trade_queue.put(Message(
-                    type=MsgType.TRADE,
-                    payload={
-                        "symbol": trade.get("symbol", msg.payload["symbol"]),
-                        "side": trade.get("side", msg.payload.get("direction", "")),
-                        "price": trade.get("price", trade.get("fill_price", 0)),
-                        "amount": trade.get("amount", trade.get("filled", 0)),
-                        "cost": trade.get("cost", 0),
-                        "strategy": msg.payload.get("strategy", ""),
-                    },
-                    source="exec_layer",
-                ))
+                # 先更新仓位状态（记录 ClosedPosition / 更新持仓）
                 await self.pos_mgr.on_trade(trade)
+                # 推送 trade_queue（进化层消费），包含 PnL
+                payload = {
+                    "symbol": trade.get("symbol", msg.payload["symbol"]),
+                    "side": trade.get("side", msg.payload.get("direction", "")),
+                    "price": trade.get("price", trade.get("fill_price", 0)),
+                    "amount": trade.get("amount", trade.get("filled", 0)),
+                    "cost": trade.get("cost", 0),
+                    "strategy": msg.payload.get("strategy", ""),
+                    "reason": msg.payload.get("reason", ""),
+                }
+                direction = msg.payload.get("direction", "")
+                if direction in ("exit_long", "exit_short", "close"):
+                    if self.app_state.closed_positions:
+                        last = self.app_state.closed_positions[-1]
+                        payload["pnl"] = last.pnl
+                        payload["pnl_pct"] = last.pnl_pct
+                await self.trade_queue.put(Message(
+                    type=MsgType.TRADE, payload=payload, source="exec_layer"))
 
     async def close(self):
+        for task in [self._stop_task, self._tracker_task]:
+            if task and not task.done():
+                task.cancel()
         await self.exchange.close()

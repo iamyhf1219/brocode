@@ -33,6 +33,7 @@ class SignalFusion:
             self.exit_threshold = 0.3
 
         self._cooldowns: dict[str, float] = {}
+        self._exit_cooldowns: dict[str, float] = {}
 
     def update_weights(self, weights: dict):
         """热更新权重（由进化层调用）"""
@@ -66,7 +67,7 @@ class SignalFusion:
                 except Exception:
                     pass
 
-        return self._fuse(symbol, signals, exit_signals)
+        return self._fuse(symbol, signals, exit_signals, pos)
 
     def _current_weights(self) -> dict:
         """读取当前权重（优先使用 AppState 中的自适应权重）"""
@@ -75,13 +76,15 @@ class SignalFusion:
         return self.weights
 
     def _fuse(self, symbol: str, signals: list[Signal],
-              exit_signals: list[Signal] = None) -> list[Signal]:
-        """加权融合 + 冷却 + entry/exit 判定"""
+              exit_signals: list[Signal] = None,
+              pos=None) -> list[Signal]:
+        """加权融合 + 冷却 + entry/exit 判定。pos 由调用方加锁读取后传入，避免竞态。"""
         if exit_signals is None:
             exit_signals = []
 
-        # --- 策略退出信号优先（最高优先级，不受冷却限制）---
-        if exit_signals:
+        # --- 策略退出信号优先（有独立冷却，防止重复触发）---
+        exit_last = self._exit_cooldowns.get(symbol, 0)
+        if exit_signals and time.time() - exit_last >= 10:
             weights = self._current_weights()
             exit_long_weight = 0.0
             exit_short_weight = 0.0
@@ -92,8 +95,9 @@ class SignalFusion:
                 elif s.direction == "exit_short":
                     exit_short_weight += w * s.confidence
 
-            if exit_long_weight >= 0.2:
+            if exit_long_weight >= self.exit_threshold:
                 self._cooldowns[symbol] = time.time()
+                self._exit_cooldowns[symbol] = time.time()
                 winner = max(exit_signals,
                              key=lambda s: s.confidence * weights.get(s.strategy, 0.10))
                 return [Signal(
@@ -102,8 +106,9 @@ class SignalFusion:
                     strategy="fusion",
                     reason=f"[策略退出] {winner.reason} (exit_w={exit_long_weight:.2f})",
                 )]
-            if exit_short_weight >= 0.2:
+            if exit_short_weight >= self.exit_threshold:
                 self._cooldowns[symbol] = time.time()
+                self._exit_cooldowns[symbol] = time.time()
                 winner = max(exit_signals,
                              key=lambda s: s.confidence * weights.get(s.strategy, 0.10))
                 return [Signal(
@@ -134,11 +139,6 @@ class SignalFusion:
 
         total_weight = long_weight + short_weight
         diff = long_weight - short_weight
-
-        # 当前持仓方向
-        pos = None
-        if self.app_state is not None:
-            pos = self.app_state.positions.get(symbol)
 
         # 退出信号判定（优先级高于开仓）
         if pos is not None:

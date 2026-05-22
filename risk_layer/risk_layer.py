@@ -33,6 +33,10 @@ class RiskLayer:
                 continue
 
             try:
+                # 更新断路器净值快照
+                p = self.app_state.latest_portfolio
+                if p is not None:
+                    self.cb.update_balance(p.total_equity)
                 # 第一道门：熔断器
                 self.cb.check()
                 # 第二道门：三级风控
@@ -40,7 +44,8 @@ class RiskLayer:
                 # 通过 → 推入执行层队列
                 await self.order_queue.put(msg)
             except BroCodeError:
-                # 风控拦截：正常行为，记录即可，不向上抛
-                # 信号被拒绝，不会进入执行层
+                # 风控拦截：记录日志
+                import logging
+                logging.getLogger(__name__).info("信号被风控拦截")
                 pass
             # 注：非 BroCodeError 会向上抛，触发 TaskGroup 全线停机

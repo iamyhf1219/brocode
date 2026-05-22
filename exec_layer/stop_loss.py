@@ -10,8 +10,9 @@
 """
 
 import asyncio
+import time
 import logging
-from shared.app_state import AppState
+from shared.app_state import AppState, ClosedPosition
 
 logger = logging.getLogger(__name__)
 
@@ -35,7 +36,7 @@ class StopLossManager:
             async with self.app_state.lock:
                 for symbol, pos in list(self.app_state.positions.items()):
                     try:
-                        current = self._get_current_price(symbol)
+                        current = await self._get_current_price(symbol)
                     except Exception:
                         continue
                     if current <= 0:
@@ -53,11 +54,19 @@ class StopLossManager:
                         await self._execute_stop(symbol, pos, stop_price)
                         self._trailing.pop(symbol, None)
 
-    def _get_current_price(self, symbol: str) -> float:
+    async def _get_current_price(self, symbol: str) -> float:
+        """获取当前价格：KlineEngine 优先，断开时回退 REST API"""
         if self.kline_engine is not None:
             closes = self.kline_engine.closes(symbol, "1m", 1)
             if closes:
                 return closes[-1]
+        try:
+            ticker = await self.exchange.fetch_ticker(symbol)
+            price = ticker.get("last", 0) or 0
+            if price > 0:
+                return price
+        except Exception:
+            pass
         return 0.0
 
     def _resolve_stop(self, symbol: str, pos, current: float) -> float | None:
@@ -117,8 +126,22 @@ class StopLossManager:
         """执行止损：市价平仓"""
         side = "sell" if pos.side == "long" else "buy"
         try:
-            await self.exchange.create_market_order(
+            trade = await self.exchange.create_market_order(
                 symbol, side, pos.size, "stop_loss")
+            fill_price = trade.get("price", stop_price)
+            if pos.side == "long":
+                pnl = (fill_price - pos.entry_price) * pos.size
+                pnl_pct = (fill_price / pos.entry_price - 1) * 100
+            else:
+                pnl = (pos.entry_price - fill_price) * pos.size
+                pnl_pct = (1 - fill_price / pos.entry_price) * 100
+            self.app_state.closed_positions.append(ClosedPosition(
+                symbol=symbol, side=pos.side, size=pos.size,
+                entry_price=pos.entry_price, exit_price=fill_price,
+                pnl=pnl, pnl_pct=pnl_pct,
+                opened_at=pos.opened_at, closed_at=time.time(),
+                open_reason=pos.open_reason, strategy=pos.strategy,
+            ))
             del self.app_state.positions[symbol]
             logger.info(f"止损触发 {symbol} {pos.side} @ {stop_price:.2f}")
         except Exception:

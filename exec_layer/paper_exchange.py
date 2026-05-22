@@ -39,7 +39,16 @@ class PaperExchange:
                 self._fill(order, price)
 
     def _fill(self, order: dict, price: float):
-        """成交：更新订单状态，记入成交历史"""
+        """成交：更新订单状态，交割余额，记入成交历史"""
+        cost = price * order["amount"]
+        base, quote = order["symbol"].split("/")
+        if order["side"] == "buy":
+            self.balance[quote] = self.balance.get(quote, 0) - cost
+            self.balance[base] = self.balance.get(base, 0) + order["amount"]
+        else:
+            self.balance[base] = self.balance.get(base, 0) - order["amount"]
+            self.balance[quote] = self.balance.get(quote, 0) + cost
+
         order["status"] = "closed"
         order["filled"] = order["amount"]
         order["fill_price"] = price
@@ -50,7 +59,7 @@ class PaperExchange:
             "price": price,
             "amount": order["amount"],
             "timestamp": int(time.time() * 1000),
-            "cost": price * order["amount"],
+            "cost": cost,
             "order_type": "limit",
         })
 

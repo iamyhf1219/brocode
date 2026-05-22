@@ -11,11 +11,18 @@ class RiskManager:
     def __init__(self, config, app_state):
         self.config = config.risk
         self.app_state = app_state
-        self.daily_pnl = 0.0
 
     @property
     def initial_balance(self) -> float:
         return self.app_state.initial_balance
+
+    @property
+    def daily_pnl(self) -> float:
+        """从 PortfolioTracker 获取当日已实现盈亏"""
+        p = self.app_state.latest_portfolio
+        if p is not None:
+            return p.daily_pnl
+        return 0.0
 
     async def check_signal(self, signal: dict) -> bool:
         """

@@ -72,8 +72,8 @@ class OrderManager:
         strategy = signal.get("strategy", "")
 
         if direction in ("close", "exit_long", "exit_short"):
-            await self._close_position(symbol)
-            return None
+            trade = await self._close_position(symbol)
+            return trade
 
         side = self._dir_to_side(direction)
 
@@ -104,18 +104,20 @@ class OrderManager:
             self._record_dead_letter(signal, str(e))
             return None
 
-    async def _close_position(self, symbol: str):
-        """平掉指定 symbol 的当前仓位"""
+    async def _close_position(self, symbol: str) -> dict | None:
+        """平掉指定 symbol 的当前仓位，返回成交记录"""
         pos = self.app_state.positions.get(symbol)
         if not pos:
-            return
+            return None
         side = "sell" if pos.side == "long" else "buy"
         try:
-            await self.exchange.create_market_order(
+            trade = await self.exchange.create_market_order(
                 symbol, side, pos.size, "close")
+            return trade
         except OrderError as e:
             self._record_dead_letter(
                 {"action": "close", "symbol": symbol}, str(e))
+            return None
 
     async def _calc_order_size(self, symbol: str, confidence: float) -> float:
         """
