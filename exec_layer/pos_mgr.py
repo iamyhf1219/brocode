@@ -5,16 +5,19 @@
 - 启动时从交易所拉取持仓重建状态
 - 每次成交后更新仓位（开仓/加仓/减仓/平仓）
 - 通过 AppState 广播给 Dashboard
+- 启动时从 SQLite 恢复历史平仓记录
 """
 
+import sqlite3
 import time
 
 from shared.app_state import AppState, Position, ClosedPosition
 
 
 class PositionManager:
-    def __init__(self, app_state: AppState):
+    def __init__(self, app_state: AppState, db_path: str = "brocode_trades.db"):
         self.app_state = app_state
+        self.db_path = db_path
 
     async def reconcile(self, exchange):
         """
@@ -38,18 +41,45 @@ class PositionManager:
             )
         await self.app_state.update_positions(pos_map)
 
-    async def on_trade(self, trade: dict):
-        """
-        成交后更新仓位。买入加多/减空，卖出加空/减多。
+    async def reconcile_closed_positions(self):
+        """从 SQLite 恢复历史平仓记录（重启后 Dashboard 历史不丢失）。"""
+        try:
+            conn = sqlite3.connect(self.db_path)
+            rows = conn.execute("""
+                SELECT symbol, side, amount, price, pnl, strategy,
+                       entry_reason, opened_at, closed_at
+                FROM trades
+                WHERE closed_at IS NOT NULL
+                ORDER BY closed_at ASC
+                LIMIT 500
+            """).fetchall()
+            conn.close()
+        except Exception:
+            return
 
-        加仓时重新计算平均入场价。平仓时记录已实现盈亏到历史。
-        """
+        async with self.app_state.lock:
+            for row in rows:
+                symbol, side, amount, price, pnl, strategy, \
+                    entry_reason, opened_at, closed_at = row
+                pnl_pct = 0.0
+                self.app_state.closed_positions.append(ClosedPosition(
+                    symbol=symbol, side=side, size=amount or 0,
+                    entry_price=price or 0, exit_price=0,
+                    pnl=pnl or 0, pnl_pct=pnl_pct,
+                    opened_at=opened_at or 0, closed_at=closed_at or 0,
+                    open_reason=entry_reason or "", strategy=strategy or "",
+                ))
+
+    async def on_trade(self, trade: dict):
         symbol = trade["symbol"]
         side = trade["side"]
         amount = trade["amount"]
         price = trade["price"]
         reason = trade.get("reason", "")
         strategy = trade.get("strategy", "")
+        params = trade.get("params", {}) or {}
+        leverage = float(params.get("leverage", 1.0))
+        stop_pct = float(params.get("stop_loss_pct", 0.05))
 
         async with self.app_state.lock:
             pos = self.app_state.positions.get(symbol)
@@ -71,6 +101,7 @@ class PositionManager:
                     if remaining <= 1e-8:
                         del self.app_state.positions[symbol]
                     else:
+                        pos.margin_locked *= remaining / pos.size
                         pos.size = remaining
                 else:
                     # 开多/加多
@@ -80,12 +111,19 @@ class PositionManager:
                             pos.entry_price * pos.size + price * amount
                         ) / new_size
                         pos.size = new_size
+                        if leverage > 1:
+                            pos.margin_locked += price * amount / leverage
+                            pos.stop_loss = pos.entry_price * (1 - stop_pct)
                     else:
                         self.app_state.positions[symbol] = Position(
                             symbol=symbol, side="long", size=amount,
                             entry_price=price,
+                            stop_loss=price * (1 - stop_pct),
                             opened_at=time.time(), open_reason=reason,
-                            strategy=strategy)
+                            strategy=strategy,
+                            trade_id=f"{symbol}_{int(time.time() * 1_000_000)}",
+                            leverage=leverage,
+                            margin_locked=price * amount / leverage if leverage > 1 else 0.0)
 
             else:  # sell
                 if pos and pos.side == "long":
@@ -104,6 +142,7 @@ class PositionManager:
                     if remaining <= 1e-8:
                         del self.app_state.positions[symbol]
                     else:
+                        pos.margin_locked *= remaining / pos.size
                         pos.size = remaining
                 else:
                     # 开空/加空
@@ -113,9 +152,16 @@ class PositionManager:
                             pos.entry_price * pos.size + price * amount
                         ) / new_size
                         pos.size = new_size
+                        if leverage > 1:
+                            pos.margin_locked += price * amount / leverage
+                            pos.stop_loss = pos.entry_price * (1 + stop_pct)
                     else:
                         self.app_state.positions[symbol] = Position(
                             symbol=symbol, side="short", size=amount,
                             entry_price=price,
+                            stop_loss=price * (1 + stop_pct),
                             opened_at=time.time(), open_reason=reason,
-                            strategy=strategy)
+                            strategy=strategy,
+                            trade_id=f"{symbol}_{int(time.time() * 1_000_000)}",
+                            leverage=leverage,
+                            margin_locked=price * amount / leverage if leverage > 1 else 0.0)

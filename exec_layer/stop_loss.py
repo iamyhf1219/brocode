@@ -96,9 +96,10 @@ class StopLossManager:
 
         # 3. 固定百分比回退
         if pos.side == "long":
-            return pos.entry_price * (1 - self.default_pct)
+            base_stop = pos.entry_price * (1 - self.default_pct)
         else:
-            return pos.entry_price * (1 + self.default_pct)
+            base_stop = pos.entry_price * (1 + self.default_pct)
+        return self._apply_trailing(symbol, pos, current, base_stop)
 
     def _apply_trailing(self, symbol: str, pos, current: float,
                         base_stop: float) -> float:
@@ -123,11 +124,14 @@ class StopLossManager:
             return min(base_stop, trailing_stop)
 
     async def _execute_stop(self, symbol: str, pos, stop_price: float):
-        """执行止损：市价平仓"""
+        """执行止损：市价平仓，传递杠杆参数以正确释放保证金"""
         side = "sell" if pos.side == "long" else "buy"
+        lev = getattr(pos, 'leverage', 1.0) or 1.0
+        mg = getattr(pos, 'margin_locked', 0.0) or 0.0
         try:
             trade = await self.exchange.create_market_order(
-                symbol, side, pos.size, "stop_loss")
+                symbol, side, pos.size, "stop_loss",
+                params={"leverage": lev, "margin_locked": mg})
             fill_price = trade.get("price", stop_price)
             if pos.side == "long":
                 pnl = (fill_price - pos.entry_price) * pos.size

@@ -9,12 +9,15 @@
 import time
 from data_layer.kline_engine import KlineEngine
 from shared.app_state import Signal, AppState
+from shared.config import DEFAULT_FUSION_WEIGHTS
 
 
 class SignalFusion:
-    def __init__(self, strategies: list, config, app_state: AppState = None):
+    def __init__(self, strategies: list, config, app_state: AppState = None,
+                 regime_filter=None):
         self.strategies = strategies
         self.app_state = app_state
+        self.regime_filter = regime_filter
         self.cooldown_seconds = config.cooldown_bars * 60
 
         fusion_cfg = getattr(config, "fusion", None)
@@ -24,13 +27,10 @@ class SignalFusion:
             self.min_weight = fusion_cfg.min_weight
             self.exit_threshold = fusion_cfg.exit_threshold
         else:
-            self.weights = {
-                "ema_cross": 0.30, "heat": 0.40, "event": 0.30,
-                "square_sentiment": 0.00,
-            }
+            self.weights = dict(DEFAULT_FUSION_WEIGHTS)
             self.entry_diff = 0.15
             self.min_weight = 0.2
-            self.exit_threshold = 0.3
+            self.exit_threshold = 0.18
 
         self._cooldowns: dict[str, float] = {}
         self._exit_cooldowns: dict[str, float] = {}
@@ -49,8 +49,8 @@ class SignalFusion:
                 sig = await st.evaluate(symbol, engine)
                 if sig is not None:
                     signals.append(sig)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("策略 %s evaluate 异常: %s", st.name, e)
 
         # 收集策略自身的退出信号
         pos = None
@@ -64,8 +64,8 @@ class SignalFusion:
                     exit_sig = await st.evaluate_exit(symbol, engine, pos)
                     if exit_sig is not None:
                         exit_signals.append(exit_sig)
-                except Exception:
-                    pass
+                except Exception as e:
+                    logger.warning("策略 %s evaluate_exit 异常: %s", st.name, e)
 
         return self._fuse(symbol, signals, exit_signals, pos)
 
@@ -117,6 +117,18 @@ class SignalFusion:
                     strategy="fusion",
                     reason=f"[策略退出] {winner.reason} (exit_w={exit_short_weight:.2f})",
                 )]
+
+        if not signals:
+            return []
+
+        # 市场温度过滤（季节 + BTC龙头）
+        if self.regime_filter is not None:
+            filtered = []
+            for s in signals:
+                fs = self.regime_filter.filter_signal(s, symbol)
+                if fs is not None:
+                    filtered.append(fs)
+            signals = filtered
 
         if not signals:
             return []

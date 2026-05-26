@@ -8,8 +8,9 @@
 """
 
 import asyncio
+import time
 from shared.message import Message, MsgType
-from shared.app_state import AppState
+from shared.app_state import AppState, Position
 from .exchange import Exchange
 from .paper_exchange import PaperExchange
 from .order_mgr import OrderManager
@@ -24,19 +25,21 @@ class ExecLayer:
                  kline_engine=None):
         # 根据 config.mode 选择交易所
         if config.mode == "paper":
-            self.exchange = PaperExchange(kline_engine=kline_engine)
+            init_balance = getattr(config, "initial_balance", 10000)
+            self.exchange = PaperExchange(initial_balance=init_balance, kline_engine=kline_engine)
         else:
             self.exchange = Exchange(config)  # testnet / live 共用 Exchange
         self.order_queue = order_queue
         self.trade_queue = trade_queue
         self.app_state = app_state
         sizing_cfg = getattr(config, "sizing", None)
+        exit_cfg = getattr(config, "exit", None)
         self.order_mgr = OrderManager(
             self.exchange, app_state, config.risk.slippage_tolerance,
-            kline_engine=kline_engine, sizing_config=sizing_cfg)
-        self.pos_mgr = PositionManager(app_state)
+            kline_engine=kline_engine, sizing_config=sizing_cfg,
+            exit_config=exit_cfg, leverage=config.leverage)
+        self.pos_mgr = PositionManager(app_state, db_path="brocode_trades.db")
         stop_loss_pct = getattr(config, "default_stop_loss_pct", 0.02)
-        exit_cfg = getattr(config, "exit", None)
         self.stop_loss = StopLossManager(
             app_state, self.exchange, stop_loss_pct,
             exit_config=exit_cfg, kline_engine=kline_engine)
@@ -63,11 +66,13 @@ class ExecLayer:
                     if isinstance(total, dict):
                         self.app_state.initial_balance = float(
                             total.get("USDT", 0) or 0)
-        except Exception:
-            pass
+        except Exception as e:
+            logger.warning("初始余额获取失败: %s", e)
         # 2. 拉取持仓
         await self.pos_mgr.reconcile(self.exchange)
-        # 3. 拉取活跃订单
+        # 3. 从 SQLite 恢复历史平仓记录
+        await self.pos_mgr.reconcile_closed_positions()
+        # 4. 拉取活跃订单
         await self.order_mgr.reconcile()
 
     async def run(self):
@@ -83,24 +88,34 @@ class ExecLayer:
                 continue
             trade = await self.order_mgr.submit_signal(msg.payload)
             if trade is not None:
+                symbol = trade.get("symbol", msg.payload["symbol"])
+                # 开仓前获取 trade_id → 平仓时复用相同 ID
+                pos = self.app_state.positions.get(symbol)
+                trade_id = pos.trade_id if pos else (
+                    f"{symbol}_{int(time.time() * 1_000_000)}"
+                )
                 # 先更新仓位状态（记录 ClosedPosition / 更新持仓）
                 await self.pos_mgr.on_trade(trade)
                 # 推送 trade_queue（进化层消费），包含 PnL
                 payload = {
-                    "symbol": trade.get("symbol", msg.payload["symbol"]),
+                    "id": trade_id,
+                    "symbol": symbol,
                     "side": trade.get("side", msg.payload.get("direction", "")),
                     "price": trade.get("price", trade.get("fill_price", 0)),
                     "amount": trade.get("amount", trade.get("filled", 0)),
                     "cost": trade.get("cost", 0),
                     "strategy": msg.payload.get("strategy", ""),
                     "reason": msg.payload.get("reason", ""),
+                    "opened_at": pos.opened_at if pos else time.time(),
                 }
                 direction = msg.payload.get("direction", "")
                 if direction in ("exit_long", "exit_short", "close"):
+                    payload["closed_at"] = time.time()
                     if self.app_state.closed_positions:
                         last = self.app_state.closed_positions[-1]
                         payload["pnl"] = last.pnl
                         payload["pnl_pct"] = last.pnl_pct
+                    payload["exit_reason"] = msg.payload.get("reason", "")
                 await self.trade_queue.put(Message(
                     type=MsgType.TRADE, payload=payload, source="exec_layer"))
 

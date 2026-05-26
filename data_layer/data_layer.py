@@ -20,10 +20,10 @@ class DataLayer:
         self.kline_queue = kline_queue
         self.kline_engine = KlineEngine(config.warmup_bars)
         self.ws = WSManager(config, kline_queue)
-        # Square 监控（可选）
+        # Square 监控（可选，传入 KlineEngine 用于市场热度回退）
         self.square_mon = None
         if config.square_enabled:
-            self.square_mon = SquareMonitor(config, kline_queue)
+            self.square_mon = SquareMonitor(config, kline_queue, self.kline_engine)
 
     async def backfill(self, feed: DataFeed):
         """

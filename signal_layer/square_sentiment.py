@@ -64,7 +64,8 @@ class SquareSentimentStrategy(BaseStrategy):
         spike = False
         history = self._history[symbol]
         if len(history) >= 5:
-            avg_mentions = sum(h["mentions"] for h in list(history)[-6:-1]) / 5
+            recent = [history[i] for i in range(max(0, len(history)-6), len(history)-1)]
+            avg_mentions = sum(h["mentions"] for h in recent) / len(recent) if recent else 0
             if avg_mentions > 0 and mentions > avg_mentions * spike_mult:
                 spike = True
 

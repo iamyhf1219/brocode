@@ -45,11 +45,14 @@ class RiskManager:
             if daily_loss_pct > self.config.max_daily_loss:
                 raise RiskBlockError(f"日亏损超限: {daily_loss_pct:.2%}")
 
-        # --- 二级：总敞口上限 ---
-        total_exposure = sum(
-            abs(p.size * p.entry_price)
-            for p in self.app_state.positions.values()
-        )
+        # --- 二级：总敞口上限（杠杆用保证金，现货用名义价值）---
+        total_exposure = 0.0
+        for p in self.app_state.positions.values():
+            lev = getattr(p, 'leverage', 1.0) or 1.0
+            if lev > 1.0:
+                total_exposure += getattr(p, 'margin_locked', 0.0) or 0.0
+            else:
+                total_exposure += abs(p.size * p.entry_price)
         if balance > 0:
             exposure_pct = total_exposure / balance
             if exposure_pct > self.config.max_total_exposure:
@@ -58,8 +61,11 @@ class RiskManager:
         # --- 三级：单币仓位上限 ---
         pos = self.app_state.positions.get(symbol)
         if pos and balance > 0:
-            pos_size = abs(pos.size * pos.entry_price) / balance
-            # 同向加仓检查
+            lev = getattr(pos, 'leverage', 1.0) or 1.0
+            if lev > 1.0:
+                pos_size = (getattr(pos, 'margin_locked', 0.0) or 0.0) / balance
+            else:
+                pos_size = abs(pos.size * pos.entry_price) / balance
             if pos_size >= self.config.max_position_size and direction == pos.side:
                 raise RiskBlockError(f"{symbol} 仓位超限: {pos_size:.2%}")
 

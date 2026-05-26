@@ -27,5 +27,14 @@ htmlcov/
 Thumbs.db
 .DS_Store
 
+# Logs
+*.log
+
+# Utility scripts (one-off)
+debug_script.js
+fix_config.py
+seed_langlang_kb.py
+dashboard_screenshot.png
+
 # Config with secrets (if you later add real keys)
 # config.yaml

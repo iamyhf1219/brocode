@@ -16,6 +16,7 @@ from shared.app_state import AppState
 from data_layer.kline_engine import KlineEngine
 from .base import BaseStrategy
 from .fusion import SignalFusion
+from .symbol_filter import SymbolFilter
 
 
 class SignalLayer:
@@ -35,9 +36,26 @@ class SignalLayer:
             if st.name == "square_sentiment":
                 self.square_strategy = st
                 break
-        # Fusion 管理 K 线类策略（趋势/热度/事件）
+        # Fusion 管理 K 线类策略（趋势/热度/事件/结构/拐点）
         kline_strategies = [s for s in self.strategies if s.name != "square_sentiment"]
-        self.fusion = SignalFusion(kline_strategies, config, app_state)
+        from .regime_filter import RegimeFilter
+        self.regime_filter = RegimeFilter(config, app_state, engine)
+        self.fusion = SignalFusion(kline_strategies, config, app_state,
+                                   regime_filter=self.regime_filter)
+
+        # 成交量预筛选器
+        filter_cfg = getattr(config, 'symbol_filter', None)
+        filter_kwargs = {
+            "enabled": filter_cfg.enabled,
+            "min_notional_5m": filter_cfg.min_notional_5m,
+            "vol_spike_ratio": filter_cfg.vol_spike_ratio,
+            "max_symbols": filter_cfg.max_symbols,
+            "cache_seconds": filter_cfg.cache_seconds,
+        } if filter_cfg else {}
+        self.symbol_filter = SymbolFilter(engine, filter_kwargs)
+
+        # 自动注册所有策略元数据到策略板
+        self._register_strategy_rules()
 
     def _init_strategies(self) -> list[BaseStrategy]:
         """根据 config.yaml 的 strategies 段实例化策略"""
@@ -45,12 +63,16 @@ class SignalLayer:
         from .heat import HeatStrategy
         from .event import EventStrategy
         from .square_sentiment import SquareSentimentStrategy
+        from .structure import StructureStrategy
+        from .inflection import InflectionStrategy
 
         registry = {
             "ema_cross": EMATrendStrategy,
             "heat": HeatStrategy,
             "event": EventStrategy,
             "square_sentiment": SquareSentimentStrategy,
+            "structure": StructureStrategy,
+            "inflection": InflectionStrategy,
         }
         strategies = []
         for sc in self.config.strategies:
@@ -93,6 +115,11 @@ class SignalLayer:
 
             # 只对暖机完成的 symbol 评估
             if not self.engine.is_warm(symbol, self.config.timeframes[0]):
+                continue
+
+            # 成交量预筛选：过滤低流动性币种
+            active = self.symbol_filter.get_active_symbols(self.config.symbols)
+            if symbol not in active:
                 continue
 
             # 运行 K 线策略融合
@@ -138,8 +165,19 @@ class SignalLayer:
             bullish=payload["bullish"],
             bearish=payload["bearish"],
         )
-        if sig is not None:
-            await self._emit_signals([sig])
+        if sig is None:
+            return
+
+        # 检查已有持仓：同向跳过，反向需极强信号才触发
+        pos = self.app_state.positions.get(symbol)
+        if pos is not None:
+            if pos.side == sig.direction:
+                return  # 已持有同向仓位，跳过
+            # 反向信号：需更高阈值才触发（score > 0.7 或 < -0.7）
+            if abs(payload["score"]) < 0.7:
+                return
+
+        await self._emit_signals([sig])
 
     async def _emit_signals(self, signals: list):
         """将信号推入下游队列 + 更新 Dashboard"""
@@ -156,3 +194,67 @@ class SignalLayer:
                 source="signal_layer",
             ))
             await self.app_state.add_signal(sig)
+
+    def _register_strategy_rules(self):
+        """自动收集策略+过滤器的元数据，注册到策略板。后续新增策略只需实现 describe()。"""
+        import time as _time
+        from shared.app_state import StrategyRule
+
+        existing_ids = {r.id for r in self.app_state.strategy_rules}
+        now = _time.time()
+
+        # 1. 从各策略收集（每个策略通过 describe() 声明自身）
+        for st in self.strategies:
+            meta = st.describe()
+            if meta is None:
+                continue
+            rule_id = f"strategy_{st.name}"
+            if rule_id in existing_ids:
+                continue
+            self.app_state.strategy_rules.append(StrategyRule(
+                id=rule_id,
+                name=meta["name"],
+                category=meta["category"],
+                condition=meta["condition"],
+                action=meta["action"],
+                confidence_modifier=meta.get("confidence_modifier", 0.0),
+                source=meta.get("source", "knowledge"),
+                source_detail=meta.get("source_detail", ""),
+                created_at=now,
+                enabled=True,
+            ))
+
+        # 2. 从 RegimeFilter 收集（过滤类规则）
+        from .regime_filter import RegimeFilter
+        for meta in RegimeFilter.describe_rules(self.config):
+            rule_id = f"filter_{meta['name']}"
+            if rule_id in existing_ids:
+                continue
+            self.app_state.strategy_rules.append(StrategyRule(
+                id=rule_id,
+                name=meta["name"],
+                category=meta["category"],
+                condition=meta["condition"],
+                action=meta["action"],
+                confidence_modifier=meta.get("confidence_modifier", 0.0),
+                source=meta.get("source", "knowledge"),
+                source_detail=meta.get("source_detail", ""),
+                created_at=now,
+                enabled=meta.get("enabled", True),
+            ))
+
+        # 3. 三份分仓法（配置驱动，非策略）
+        sizing_mode = getattr(self.config.sizing, 'mode', 'risk_pct')
+        sid = "sizing_three_part"
+        if sid not in existing_ids:
+            self.app_state.strategy_rules.append(StrategyRule(
+                id=sid,
+                name="浪浪·三份分仓法",
+                category="sizing",
+                condition="启用 three_part 模式时生效",
+                action="每次开仓量 = 可用资金 / 3 / 当前价，固定分仓不随盈亏变化",
+                confidence_modifier=0.0,
+                source="knowledge", source_detail="bit浪浪",
+                created_at=now,
+                enabled=(sizing_mode == "three_part"),
+            ))

@@ -29,6 +29,11 @@ class HeatStrategy(BaseStrategy):
         if last_vol <= avg_vol * vol_mult:
             return None
 
+        # 绝对成交量地板：过滤 testnet 低流动性噪音（从 0→1 不是真放量）
+        min_vol = self.params.get("min_volume", 100)
+        if avg_vol < min_vol:
+            return None
+
         closes = engine.closes(symbol, tf, 2)
         last_close, prev_close = closes[-1], closes[-2]
         direction = "long" if last_close > prev_close else "short"

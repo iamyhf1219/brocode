@@ -28,6 +28,7 @@ from shared.config import load_config
 from shared.message import Message, MsgType
 from shared.app_state import AppState
 from data_layer.data_layer import DataLayer
+from data_layer.top_gainers import fetch_top_gainers
 from signal_layer.signal_layer import SignalLayer
 from risk_layer.risk_layer import RiskLayer
 from exec_layer.exec_layer import ExecLayer
@@ -138,35 +139,10 @@ async def main():
     exec_layer = ExecLayer(config, order_queue, trade_queue, app_state,
                           kline_engine=data_layer.kline_engine)
     evo_layer = EvoLayer(trade_queue, param_queue, app_state,
-                        config=config, strategies=signal_layer.strategies)
+                        config=config, strategies=signal_layer.strategies,
+                        kline_engine=data_layer.kline_engine)
 
-    # 回填历史 K 线（不阻塞事件循环）
-    logger.info("正在回填历史 K 线...")
-    try:
-        count = await backfill_kline_engine(config, data_layer.kline_engine)
-        logger.info(f"回填完成: {count} 根 K 线")
-    except Exception as e:
-        logger.warning(f"回填失败: {e}，将在 WS 连接后自然预热")
-
-    # 状态重建
-    await reconcile(config, exec_layer)
-
-    # 注册优雅停机
-    all_queues = [kline_queue, signal_queue, order_queue, trade_queue, param_queue]
-    shutdown_task = None
-
-    async def _do_shutdown():
-        await shutdown(exec_layer, data_layer, all_queues)
-
-    loop = asyncio.get_running_loop()
-    try:
-        for sig in (signal.SIGINT, signal.SIGTERM):
-            loop.add_signal_handler(
-                sig, lambda: asyncio.create_task(_do_shutdown()))
-    except NotImplementedError:
-        pass  # Windows
-
-    # Dashboard（独立线程）
+    # Dashboard 提前启动（独立线程），不受回填阻塞
     def _start_dashboard():
         import uvicorn
         from dashboard.app import app as dash_app, set_app_state
@@ -179,15 +155,39 @@ async def main():
     dash_thread.start()
     logger.info(f"Dashboard: http://localhost:{config.dashboard_port}")
 
-    # 启动所有协程
+    # 注册优雅停机
+    all_queues = [kline_queue, signal_queue, order_queue, trade_queue, param_queue]
+
+    async def _do_shutdown():
+        await shutdown(exec_layer, data_layer, all_queues)
+
+    loop = asyncio.get_running_loop()
+    try:
+        for sig in (signal.SIGINT, signal.SIGTERM):
+            loop.add_signal_handler(
+                sig, lambda: asyncio.create_task(_do_shutdown()))
+    except NotImplementedError:
+        pass  # Windows
+
+    # 启动所有协程（回填不阻塞 — data_layer / gainers 先跑起来）
+    async def _backfill_and_reconcile():
+        logger.info("正在回填历史 K 线...")
+        try:
+            count = await backfill_kline_engine(config, data_layer.kline_engine)
+            logger.info(f"回填完成: {count} 根 K 线")
+        except Exception as e:
+            logger.warning(f"回填失败: {e}，将在 WS 连接后自然预热")
+        await reconcile(config, exec_layer)
+
     try:
         async with asyncio.TaskGroup() as tg:
             tg.create_task(data_layer.run(), name="data")
+            tg.create_task(fetch_top_gainers(app_state, proxy=config.proxy), name="gainers")
+            tg.create_task(_backfill_and_reconcile(), name="backfill")
             tg.create_task(signal_layer.run(), name="signal")
             tg.create_task(risk_layer.run(), name="risk")
             tg.create_task(exec_layer.run(), name="exec")
             tg.create_task(evo_layer.run(), name="evo")
-            # Square 热度监控（独立协程）
             if data_layer.square_mon:
                 tg.create_task(data_layer.square_mon.run(), name="square")
     except* Exception as eg:

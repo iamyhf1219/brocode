@@ -15,7 +15,8 @@ from enum import StrEnum
 from shared.exceptions import OrderError
 from shared.app_state import AppState
 
-logger = __import__("logging").getLogger(__name__)
+import logging
+logger = logging.getLogger(__name__)
 
 
 class OrderStatus(StrEnum):
@@ -35,13 +36,15 @@ class OrderManager:
     def __init__(self, exchange, app_state: AppState,
                  slippage_tolerance: float = 0.005,
                  size_ratio: float = None, kline_engine=None,
-                 sizing_config=None):
+                 sizing_config=None, exit_config=None, leverage: float = 1.0):
         self.exchange = exchange
         self.app_state = app_state
         self.slippage = slippage_tolerance
         self.size_ratio = size_ratio or self.DEFAULT_SIZE_RATIO
         self.kline_engine = kline_engine
         self.sizing = sizing_config
+        self._exit_cfg = exit_config
+        self._leverage = leverage
         self.active_orders: dict[str, dict] = {}
         self.dead_letter: list[dict] = []
         self._monitor_tasks: dict[str, asyncio.Task] = {}
@@ -58,12 +61,11 @@ class OrderManager:
                 )
             """)
 
+    _DIR_TO_SIDE = {"long": "buy", "exit_short": "buy"}
+
     @staticmethod
     def _dir_to_side(direction: str) -> str:
-        """long → buy, short → sell, exit_long → sell, exit_short → buy"""
-        if direction in ("long", "exit_short"):
-            return "buy"
-        return "sell"
+        return OrderManager._DIR_TO_SIDE.get(direction, "sell")
 
     async def submit_signal(self, signal: dict) -> dict | None:
         """处理风控层通过的信号 → 下单，返回成交记录（paper 模式立即成交）"""
@@ -82,12 +84,14 @@ class OrderManager:
             if amount <= 0:
                 return None
 
+            exchange_params = {"leverage": self._leverage}
             if signal.get("order_type") == "limit":
                 order = await self.exchange.create_limit_order(
-                    symbol, side, amount, signal["limit_price"], strategy)
+                    symbol, side, amount, signal["limit_price"], strategy,
+                    params=exchange_params)
             else:
                 order = await self.exchange.create_market_order(
-                    symbol, side, amount, strategy)
+                    symbol, side, amount, strategy, params=exchange_params)
 
             order["reason"] = signal.get("reason", "")
             order["strategy"] = strategy
@@ -100,19 +104,20 @@ class OrderManager:
 
             return order
 
-        except OrderError as e:
+        except (OrderError, ValueError) as e:
             self._record_dead_letter(signal, str(e))
             return None
 
     async def _close_position(self, symbol: str) -> dict | None:
-        """平掉指定 symbol 的当前仓位，返回成交记录"""
         pos = self.app_state.positions.get(symbol)
         if not pos:
             return None
         side = "sell" if pos.side == "long" else "buy"
+        lev = getattr(pos, 'leverage', 1.0) or 1.0
         try:
             trade = await self.exchange.create_market_order(
-                symbol, side, pos.size, "close")
+                symbol, side, pos.size, "close",
+                params={"leverage": lev, "margin_locked": getattr(pos, 'margin_locked', 0)})
             return trade
         except OrderError as e:
             self._record_dead_letter(
@@ -120,14 +125,27 @@ class OrderManager:
             return None
 
     async def _calc_order_size(self, symbol: str, confidence: float) -> float:
-        """
-        计算下单量。
-        若配置了 ATR 风控则按 risk_per_trade / ATR 计算；
-        否则回退到固定比例公式。
-        """
         price = await self._get_price(symbol)
         if price <= 0:
             return 0
+
+        # 杠杆模式：风险资金 / 止损距离 = 仓位价值，保证金 = 仓位价值 / 杠杆
+        if self._leverage > 1.0:
+            balance = await self.exchange.fetch_balance()
+            free = balance.get("free", balance.get("USDT", {}))
+            if isinstance(free, dict):
+                free = free.get("USDT", 0) or 0
+            capital = float(free)
+            if capital < 10:
+                return 0
+            stop_pct = getattr(self._exit_cfg, 'trailing_stop_pct', 0.05)
+            risk_capital = capital * self.app_state.risk_per_trade * confidence
+            position_value = risk_capital / stop_pct
+            position_value = min(position_value, capital * self._leverage)
+            margin = position_value / self._leverage
+            if margin > capital:
+                return 0
+            return position_value / price
 
         if self.sizing is not None and self.kline_engine is not None:
             balance = await self.exchange.fetch_balance()
@@ -137,6 +155,10 @@ class OrderManager:
             capital = float(free)
             if capital < 10:
                 return 0
+
+            # 三份分仓法：每次开仓 = 可用资金 / 3
+            if getattr(self.sizing, 'mode', 'risk_pct') == 'three_part':
+                return (capital / 3) / price
 
             atr = self.kline_engine.atr(
                 symbol, self.sizing.atr_timeframe, self.sizing.atr_period)
@@ -186,8 +208,8 @@ class OrderManager:
             # 超时撤单
             try:
                 await self.exchange.cancel_order(order_id, symbol)
-            except Exception:
-                pass
+            except Exception as e:
+                logger.warning("撤单异常 %s: %s", order_id, e)
         finally:
             self.active_orders.pop(order_id, None)
             self._monitor_tasks.pop(order_id, None)  # 防止 Task 引用泄漏

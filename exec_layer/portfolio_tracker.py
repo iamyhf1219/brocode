@@ -41,17 +41,29 @@ class PortfolioTracker:
     def _compute_snapshot(self, positions: list, available_usdt: float) -> PortfolioSnapshot:
         position_value = 0.0
         unrealized_pnl = 0.0
+        margin_locked = 0.0
         for sym, pos in positions:
             price = self._get_price(sym)
             if price > 0:
+                notional = pos.size * price
                 if pos.side == "long":
-                    position_value += pos.size * price
+                    position_value += notional
                     unrealized_pnl += pos.size * (price - pos.entry_price)
                 else:
-                    position_value -= pos.size * price
+                    position_value -= notional
                     unrealized_pnl += pos.size * (pos.entry_price - price)
+                lev = getattr(pos, 'leverage', 1.0) or 1.0
+                if lev > 1.0:
+                    margin_locked += getattr(pos, 'margin_locked', 0.0) or 0.0
+                else:
+                    margin_locked += notional
 
-        total_equity = available_usdt + position_value
+        # 杠杆模式: equity = free_USDT + 保证金 + 未实现盈亏
+        # 现货模式: equity = free_USDT + position_value (保持不变)
+        if margin_locked > 0:
+            total_equity = available_usdt + margin_locked + unrealized_pnl
+        else:
+            total_equity = available_usdt + position_value
 
         today = datetime.now(timezone.utc).day
         if self._current_day != today or self._day_start_equity is None:

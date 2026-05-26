@@ -3,7 +3,7 @@ WebSocket 管理器 — 通过 raw aiohttp 订阅 Binance 实时行情。
 
 特性：
 - 自动重连（指数退避，最大 60s）
-- 多 symbol x 多 timeframe 并发订阅（组合流，单连接）
+- 多 symbol x 多 timeframe 并发订阅（多连接分批，每批 ≤150 流）
 - K 线数据推送到 asyncio.Queue 供下游消费
 """
 
@@ -18,6 +18,8 @@ logger = logging.getLogger(__name__)
 
 # Binance WS 端点（行情数据公开，testnet 不提供行情流，统一走正式线）
 WS_LIVE = "wss://stream.binance.com:9443/stream"
+WS_BASE = "wss://stream.binance.com:9443/ws"
+MAX_STREAMS_PER_CONN = 150
 
 
 class WSManager:
@@ -25,26 +27,43 @@ class WSManager:
         self.config = config
         self.queue = kline_queue
         self._running = False
-        self._retry_delay = 1
         self._proxy = getattr(config, "proxy", None)
-        self._ws = None
         self._session: aiohttp.ClientSession | None = None
+        self._batch_tasks: list[asyncio.Task] = []
+        self._streams: list[str] = []
 
     async def run(self):
-        """主循环：连接组合流，断连自动重试"""
+        """主循环：构建流列表，按 batch 分发到多个连接"""
         self._running = True
         # 构建流名称列表
-        streams = []
         for symbol in self.config.symbols:
             symbol_id = symbol.replace("/", "").lower()
             for tf in self.config.timeframes:
-                streams.append(f"{symbol_id}@kline_{tf}")
+                self._streams.append(f"{symbol_id}@kline_{tf}")
 
-        # 行情 WebSocket 始终走公开线（testnet 不提供行情流）
-        url = f"{WS_LIVE}?streams={'/'.join(streams)}"
-        logger.info(f"WS 订阅 {len(streams)} 个流: {streams}")
+        # 分批（每批 ≤150 个流，单连接稳定）
+        batches = []
+        for i in range(0, len(self._streams), MAX_STREAMS_PER_CONN):
+            batches.append(self._streams[i:i + MAX_STREAMS_PER_CONN])
+
+        logger.info(f"WS 订阅 {len(self._streams)} 个流，分 {len(batches)} 批: "
+                    f"{[len(b) for b in batches]}")
 
         self._session = aiohttp.ClientSession()
+
+        # 每批一个独立连接
+        for idx, batch in enumerate(batches):
+            task = asyncio.create_task(self._run_batch(idx, batch))
+            self._batch_tasks.append(task)
+
+        # 等所有 batch 完成（正常不会，除非全部断开且放弃重连）
+        if self._batch_tasks:
+            await asyncio.gather(*self._batch_tasks, return_exceptions=True)
+
+    async def _run_batch(self, batch_id: int, streams: list[str]):
+        """单个 batch 的连接循环：连接 → 收消息 → 断连 → 重试"""
+        url = f"{WS_LIVE}?streams={'/'.join(streams)}"
+        retry_delay = 1
 
         while self._running:
             try:
@@ -52,9 +71,8 @@ class WSManager:
                     url, proxy=self._proxy, autoping=True,
                     timeout=aiohttp.ClientTimeout(total=30),
                 ) as ws:
-                    self._ws = ws
-                    self._retry_delay = 1
-                    logger.info("WS 连接成功")
+                    retry_delay = 1
+                    logger.info(f"WS batch-{batch_id} 连接成功 ({len(streams)} 流)")
                     async for msg in ws:
                         if msg.type == aiohttp.WSMsgType.TEXT:
                             await self._handle(msg.data)
@@ -63,13 +81,14 @@ class WSManager:
                         elif msg.type == aiohttp.WSMsgType.ERROR:
                             break
             except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-                logger.warning(f"WS 连接断开: {e}，{self._retry_delay}s 后重连")
+                logger.warning(f"WS batch-{batch_id} 断开: {e}，{retry_delay}s 后重连")
             except Exception as e:
-                logger.warning(f"WS 异常: {e}，{self._retry_delay}s 后重连")
+                logger.warning(f"WS batch-{batch_id} 异常: {e}，{retry_delay}s 后重连")
 
-            if self._running:
-                self._retry_delay = min(self._retry_delay * 2, 60)
-                await asyncio.sleep(self._retry_delay)
+            if not self._running:
+                break
+            retry_delay = min(retry_delay * 2, 60)
+            await asyncio.sleep(retry_delay)
 
     async def _handle(self, raw: str):
         """解析 Binance 组合流消息，推入队列"""
@@ -114,9 +133,10 @@ class WSManager:
         ))
 
     async def close(self):
-        """关闭 WebSocket 连接"""
+        """关闭所有 WebSocket 连接"""
         self._running = False
-        if self._ws and not self._ws.closed:
-            await self._ws.close()
+        for task in self._batch_tasks:
+            if not task.done():
+                task.cancel()
         if self._session:
             await self._session.close()

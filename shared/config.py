@@ -7,7 +7,7 @@
 """
 
 import yaml
-from dataclasses import dataclass, field, fields
+from dataclasses import dataclass, field, fields, is_dataclass
 
 
 @dataclass
@@ -26,11 +26,15 @@ class RiskConfig:
     slippage_tolerance: float = 0.005
 
 
+DEFAULT_FUSION_WEIGHTS = {
+    "ema_cross": 0.25, "heat": 0.25, "event": 0.20,
+    "structure": 0.15, "inflection": 0.15, "square_sentiment": 0.00,
+}
+
+
 @dataclass
 class FusionConfig:
-    weights: dict = field(default_factory=lambda: {
-        "ema_cross": 0.30, "heat": 0.40, "event": 0.30, "square_sentiment": 0.00,
-    })
+    weights: dict = field(default_factory=lambda: dict(DEFAULT_FUSION_WEIGHTS))
     entry_diff: float = 0.15
     min_weight: float = 0.2
     exit_threshold: float = 0.3
@@ -42,18 +46,26 @@ class SizingConfig:
     atr_period: int = 14
     atr_timeframe: str = "15m"
     stop_atr_multiplier: float = 1.5
+    mode: str = "risk_pct"  # "risk_pct" or "three_part"
+    leverage: float = 1.0
 
 
 @dataclass
 class ExitConfig:
-    trailing_stop_pct: float = 0.03
-    atr_stop_enabled: bool = True
+    trailing_stop_pct: float = 0.05
+    atr_stop_enabled: bool = False
 
 
 @dataclass
 class OptimizerConfig:
     enabled: bool = True
     review_interval: int = 10
+
+
+@dataclass
+class RegimeConfig:
+    enabled: bool = True
+    btc_leader_required: bool = True
 
 
 @dataclass
@@ -65,8 +77,18 @@ class ProtectorConfig:
 
 
 @dataclass
+class SymbolFilterConfig:
+    enabled: bool = True
+    min_notional_5m: float = 5000.0
+    vol_spike_ratio: float = 1.2
+    max_symbols: int = 50
+    cache_seconds: int = 60
+
+
+@dataclass
 class Config:
     mode: str = "paper"  # paper / testnet / live
+    initial_balance: float = 10000.0
     symbols: list[str] = field(default_factory=list)
     timeframes: list[str] = field(default_factory=lambda: ["1m", "5m", "15m"])
     api_key: str = ""
@@ -81,7 +103,9 @@ class Config:
     square_enabled: bool = True
     square_interval: int = 60
     # 止损默认百分比
-    default_stop_loss_pct: float = 0.02
+    default_stop_loss_pct: float = 0.05
+    # 杠杆倍数
+    leverage: float = 10.0
     # 信号融合 + 仓位 + 退出
     fusion: FusionConfig = field(default_factory=FusionConfig)
     sizing: SizingConfig = field(default_factory=SizingConfig)
@@ -89,6 +113,8 @@ class Config:
     # 进化层
     optimizer: OptimizerConfig = field(default_factory=OptimizerConfig)
     protector: ProtectorConfig = field(default_factory=ProtectorConfig)
+    regime: RegimeConfig = field(default_factory=RegimeConfig)
+    symbol_filter: SymbolFilterConfig = field(default_factory=SymbolFilterConfig)
 
 
 def _populate_dataclass(cls, raw: dict) -> object:
@@ -100,7 +126,7 @@ def _populate_dataclass(cls, raw: dict) -> object:
             continue
         val = raw[key]
         # 如果值是 dict 且字段类型是 dataclass → 递归构建
-        if isinstance(val, dict) and hasattr(f.type, "__dataclass_fields__"):
+        if isinstance(val, dict) and is_dataclass(f.type):
             kwargs[key] = _populate_dataclass(f.type, val)
         else:
             kwargs[key] = val

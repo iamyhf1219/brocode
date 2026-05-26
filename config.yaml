@@ -1,91 +1,531 @@
-# === 模式: paper(本地模拟) / testnet(币安沙盒) / live(实盘) ===
 mode: paper
+initial_balance: 1000
+leverage: 10
+default_stop_loss_pct: 0.05
 symbols:
-  - BTC/USDT
-  - ETH/USDT
+- 0G/USDT
+- 1000CAT/USDT
+- 1000CHEEMS/USDT
+- 1000SATS/USDT
+- 1INCH/USDT
+- 1MBABYDOGE/USDT
+- 2Z/USDT
+- A/USDT
+- AAVE/USDT
+- ACE/USDT
+- ACH/USDT
+- ACM/USDT
+- ACT/USDT
+- ACX/USDT
+- ADA/USDT
+- ADX/USDT
+- AEUR/USDT
+- AEVO/USDT
+- AGLD/USDT
+- AI/USDT
+- AIXBT/USDT
+- ALCX/USDT
+- ALGO/USDT
+- ALICE/USDT
+- ALLO/USDT
+- ALPINE/USDT
+- ALT/USDT
+- AMP/USDT
+- ANIME/USDT
+- ANKR/USDT
+- APE/USDT
+- API3/USDT
+- APT/USDT
+- AR/USDT
+- ARB/USDT
+- ARDR/USDT
+- ARK/USDT
+- ARKM/USDT
+- ARPA/USDT
+- ASR/USDT
+- ASTER/USDT
+- ASTR/USDT
+- AT/USDT
+- ATA/USDT
+- ATM/USDT
+- ATOM/USDT
+- AUCTION/USDT
+- AUDIO/USDT
+- AVA/USDT
+- AVAX/USDT
+- AVNT/USDT
+- AWE/USDT
+- AXL/USDT
+- AXS/USDT
+- BABY/USDT
+- BANANA/USDT
+- BANANAS31/USDT
+- BAND/USDT
+- BANK/USDT
+- BAR/USDT
+- BARD/USDT
+- BAT/USDT
+- BB/USDT
+- BCH/USDT
+- BEAMX/USDT
+- BEL/USDT
+- BERA/USDT
+- BFUSD/USDT
+- BICO/USDT
+- BIGTIME/USDT
+- BIO/USDT
+- BLUR/USDT
+- BMT/USDT
+- BNB/USDT
+- BNSOL/USDT
+- BNT/USDT
+- BOME/USDT
+- BONK/USDT
+- BREV/USDT
+- BROCCOLI714/USDT
+- BTC/USDT
+- BTTC/USDT
+- C/USDT
+- C98/USDT
+- CAKE/USDT
+- CATI/USDT
+- CELO/USDT
+- CELR/USDT
+- CETUS/USDT
+- CFG/USDT
+- CFX/USDT
+- CGPT/USDT
+- CHIP/USDT
+- CHR/USDT
+- CHZ/USDT
+- CITY/USDT
+- CKB/USDT
+- COMP/USDT
+- COOKIE/USDT
+- COS/USDT
+- COTI/USDT
+- COW/USDT
+- CRV/USDT
+- CTK/USDT
+- CTSI/USDT
+- CVC/USDT
+- CVX/USDT
+- CYBER/USDT
+- D/USDT
+- DASH/USDT
+- DCR/USDT
+- DEXE/USDT
+- DGB/USDT
+- DIA/USDT
+- DODO/USDT
+- DOGE/USDT
+- DOGS/USDT
+- DOLO/USDT
+- DOT/USDT
+- DUSK/USDT
+- DYDX/USDT
+- DYM/USDT
+- EDEN/USDT
+- EDU/USDT
+- EGLD/USDT
+- EIGEN/USDT
+- ENA/USDT
+- ENJ/USDT
+- ENS/USDT
+- ENSO/USDT
+- EPIC/USDT
+- ERA/USDT
+- ESP/USDT
+- ETC/USDT
+- ETH/USDT
+- ETHFI/USDT
+- EUL/USDT
+- EUR/USDT
+- EURI/USDT
+- F/USDT
+- FARM/USDT
+- FDUSD/USDT
+- FET/USDT
+- FF/USDT
+- FIDA/USDT
+- FIL/USDT
+- FLOKI/USDT
+- FLOW/USDT
+- FLUX/USDT
+- FOGO/USDT
+- FORM/USDT
+- FRAX/USDT
+- FTT/USDT
+- G/USDT
+- GALA/USDT
+- GAS/USDT
+- GIGGLE/USDT
+- GLM/USDT
+- GLMR/USDT
+- GMT/USDT
+- GMX/USDT
+- GNO/USDT
+- GNS/USDT
+- GPS/USDT
+- GRT/USDT
+- GTC/USDT
+- GUN/USDT
+- HAEDAL/USDT
+- HBAR/USDT
+- HEI/USDT
+- HEMI/USDT
+- HFT/USDT
+- HIGH/USDT
+- HIVE/USDT
+- HMSTR/USDT
+- HOLO/USDT
+- HOME/USDT
+- HOT/USDT
+- HUMA/USDT
+- HYPER/USDT
+- ICP/USDT
+- ICX/USDT
+- ID/USDT
+- ILV/USDT
+- IMX/USDT
+- INIT/USDT
+- INJ/USDT
+- IO/USDT
+- IOST/USDT
+- IOTA/USDT
+- IOTX/USDT
+- IQ/USDT
+- JASMY/USDT
+- JOE/USDT
+- JST/USDT
+- JTO/USDT
+- JUP/USDT
+- JUV/USDT
+- KAIA/USDT
+- KAITO/USDT
+- KAT/USDT
+- KAVA/USDT
+- KERNEL/USDT
+- KGST/USDT
+- KITE/USDT
+- KMNO/USDT
+- KNC/USDT
+- KSM/USDT
+- LA/USDT
+- LAYER/USDT
+- LAZIO/USDT
+- LDO/USDT
+- LINEA/USDT
+- LINK/USDT
+- LISTA/USDT
+- LPT/USDT
+- LQTY/USDT
+- LSK/USDT
+- LTC/USDT
+- LUMIA/USDT
+- LUNA/USDT
+- LUNC/USDT
+- MAGIC/USDT
+- MANA/USDT
+- MANTA/USDT
+- MANTRA/USDT
+- MASK/USDT
+- MAV/USDT
+- MBL/USDT
+- MBOX/USDT
+- ME/USDT
+- MEGA/USDT
+- MEME/USDT
+- MET/USDT
+- METIS/USDT
+- MINA/USDT
+- MIRA/USDT
+- MITO/USDT
+- MLN/USDT
+- MMT/USDT
+- MORPHO/USDT
+- MOVE/USDT
+- MOVR/USDT
+- MTL/USDT
+- MUBARAK/USDT
+- NEAR/USDT
+- NEIRO/USDT
+- NEO/USDT
+- NEWT/USDT
+- NEXO/USDT
+- NFP/USDT
+- NIGHT/USDT
+- NIL/USDT
+- NMR/USDT
+- NOM/USDT
+- NOT/USDT
+- NXPC/USDT
+- OG/USDT
+- OGN/USDT
+- ONDO/USDT
+- ONE/USDT
+- ONG/USDT
+- ONT/USDT
+- OP/USDT
+- OPEN/USDT
+- OPN/USDT
+- ORCA/USDT
+- ORDI/USDT
+- OSMO/USDT
+- PARTI/USDT
+- PAXG/USDT
+- PENDLE/USDT
+- PENGU/USDT
+- PEOPLE/USDT
+- PEPE/USDT
+- PHA/USDT
+- PHB/USDT
+- PIVX/USDT
+- PIXEL/USDT
+- PLUME/USDT
+- PNUT/USDT
+- POL/USDT
+- POLYX/USDT
+- POND/USDT
+- PORTAL/USDT
+- PORTO/USDT
+- POWR/USDT
+- PROM/USDT
+- PROVE/USDT
+- PSG/USDT
+- PUMP/USDT
+- PUNDIX/USDT
+- PYR/USDT
+- PYTH/USDT
+- QI/USDT
+- QKC/USDT
+- QNT/USDT
+- QTUM/USDT
+- QUICK/USDT
+- RAD/USDT
+- RARE/USDT
+- RAY/USDT
+- RED/USDT
+- RENDER/USDT
+- REQ/USDT
+- RESOLV/USDT
+- REZ/USDT
+- RIF/USDT
+- RLC/USDT
+- RLUSD/USDT
+- ROBO/USDT
+- RONIN/USDT
+- ROSE/USDT
+- RPL/USDT
+- RSR/USDT
+- RUNE/USDT
+- RVN/USDT
+- S/USDT
+- SAGA/USDT
+- SAHARA/USDT
+- SAND/USDT
+- SANTOS/USDT
+- SAPIEN/USDT
+- SC/USDT
+- SCR/USDT
+- SCRT/USDT
+- SEI/USDT
+- SENT/USDT
+- SFP/USDT
+- SHELL/USDT
+- SHIB/USDT
+- SIGN/USDT
+- SKL/USDT
+- SKY/USDT
+- SLP/USDT
+- SNX/USDT
+- SOL/USDT
+- SOLV/USDT
+- SOMI/USDT
+- SOPH/USDT
+- SPELL/USDT
+- SPK/USDT
+- SSV/USDT
+- STEEM/USDT
+- STG/USDT
+- STO/USDT
+- STORJ/USDT
+- STRAX/USDT
+- STRK/USDT
+- STX/USDT
+- SUI/USDT
+- SUN/USDT
+- SUPER/USDT
+- SUSHI/USDT
+- SXT/USDT
+- SYN/USDT
+- SYRUP/USDT
+- SYS/USDT
+- T/USDT
+- TAO/USDT
+- TFUEL/USDT
+- THE/USDT
+- THETA/USDT
+- TIA/USDT
+- TKO/USDT
+- TLM/USDT
+- TNSR/USDT
+- TON/USDT
+- TOWNS/USDT
+- TRB/USDT
+- TREE/USDT
+- TRUMP/USDT
+- TRX/USDT
+- TST/USDT
+- TURBO/USDT
+- TURTLE/USDT
+- TUSD/USDT
+- TUT/USDT
+- TWT/USDT
+- U/USDT
+- UMA/USDT
+- UNI/USDT
+- USD1/USDT
+- USDC/USDT
+- USDE/USDT
+- USDP/USDT
+- USDS/USDT
+- USTC/USDT
+- USUAL/USDT
+- VANA/USDT
+- VANRY/USDT
+- VELODROME/USDT
+- VET/USDT
+- VIC/USDT
+- VIRTUAL/USDT
+- VTHO/USDT
+- W/USDT
+- WAL/USDT
+- WAXP/USDT
+- WBETH/USDT
+- WBTC/USDT
+- WCT/USDT
+- WIF/USDT
+- WIN/USDT
+- WLD/USDT
+- WLFI/USDT
+- WOO/USDT
+- XAI/USDT
+- XAUT/USDT
+- XEC/USDT
+- XLM/USDT
+- XNO/USDT
+- XPL/USDT
+- XRP/USDT
+- XTZ/USDT
+- XUSD/USDT
+- XVG/USDT
+- XVS/USDT
+- YB/USDT
+- YFI/USDT
+- YGG/USDT
+- ZAMA/USDT
+- ZBT/USDT
+- ZEC/USDT
+- ZEN/USDT
+- ZIL/USDT
+- ZK/USDT
+- ZKC/USDT
+- ZKP/USDT
+- ZRO/USDT
+- ZRX/USDT
 timeframes:
-  - 1m
-  - 5m
-  - 15m
-
-# === API 密钥 ===
-# testnet 模式: 去 https://testnet.binance.vision/ 登录 GitHub 生成密钥
-# live 模式:   在 Binance 主站创建 API Key（只开现货+交易权限，勿开提现）
-api_key: ""
-api_secret: ""
+- 1m
+- 5m
+- 15m
+- 1h
+api_key: u77FVLblhKnZ89GrxYMDkdyfoziCk6juhnJe0ytKUnQA5NgaMeyErASuRPjmKd9u
+api_secret: SbVNqacJqWCJ1ERnvFkNgFY7V54N2hcjlOvZ1zy55wCTZAgNARDY48YTaJiWxo1h
 warmup_bars: 200
-cooldown_bars: 1
+cooldown_bars: 30
 dashboard_port: 8080
-
-# HTTP 代理（GFW 环境下访问 Binance API 必配）
-proxy: "http://127.0.0.1:7890"
-# 币安 Square 热度监控
+proxy: http://127.0.0.1:7890
 square_enabled: true
-square_interval: 60  # 轮询间隔（秒）
-
+square_interval: 60
 strategies:
-  - name: ema_cross
-    enabled: true
-    params:
-      fast_period: 9
-      slow_period: 21
-      timeframe: 15m
-  - name: heat
-    enabled: true
-    params:
-      timeframe: 5m
-      vol_multiplier: 2.0
-  - name: event
-    enabled: true
-    params:
-      timeframe: 15m
-      breakout_pct: 2.0
-  - name: square_sentiment
-    enabled: true
-    params:
-      bullish_threshold: 0.5     # 看多分数阈值
-      bearish_threshold: -0.5    # 看空分数阈值
-      min_mentions: 3            # 最少提及次数（过滤噪音）
-      spike_multiplier: 3.0      # 提及突增倍数
-      cooldown_seconds: 120      # 同向信号冷却时间
-
+- name: ema_cross
+  enabled: true
+  params:
+    fast_period: 9
+    slow_period: 21
+    timeframe: 15m
+- name: heat
+  enabled: true
+  params:
+    timeframe: 5m
+    vol_multiplier: 2.0
+    min_volume: 100
+- name: event
+  enabled: true
+  params:
+    timeframe: 15m
+    breakout_pct: 2.0
+- name: square_sentiment
+  enabled: true
+  params:
+    bullish_threshold: 0.5
+    bearish_threshold: -0.5
+    min_mentions: 5
+    spike_multiplier: 3.0
+    cooldown_seconds: 120
+- name: structure
+  enabled: true
+  params:
+    timeframe: 15m
+    swing_window: 5
+- name: inflection
+  enabled: true
+  params:
+    timeframe: 15m
+    entry_timeframe: 5m
+    min_upside_pct: 0.02
+    swing_window: 3
 risk:
   max_position_size: 0.1
   max_total_exposure: 0.5
   max_daily_loss: 0.05
   circuit_breaker_pct: 0.02
   slippage_tolerance: 0.005
-
-# === 信号融合权重（可被进化层自适应调整）===
 fusion:
   weights:
-    ema_cross: 0.30
-    heat: 0.40
-    event: 0.30
-    square_sentiment: 0.00   # 现货下独立触发，不参与融合投票
+    ema_cross: 0.25
+    heat: 0.25
+    event: 0.20
+    square_sentiment: 0.0
+    structure: 0.15
+    inflection: 0.15
   entry_diff: 0.15
   min_weight: 0.2
-  exit_threshold: 0.3
-
-# === 仓位计算（风险导向）===
+  exit_threshold: 0.18
 sizing:
-  risk_per_trade: 0.15       # 单笔风险占资金比例
+  risk_per_trade: 0.15
   atr_period: 14
   atr_timeframe: 15m
   stop_atr_multiplier: 1.5
-
-# === 退出控制 ===
+  mode: risk_pct
+  leverage: 10
 exit:
-  trailing_stop_pct: 0.03
-  atr_stop_enabled: true
-
-# === 进化层 ===
+  trailing_stop_pct: 0.05
+  atr_stop_enabled: false
 optimizer:
   enabled: true
-  review_interval: 10         # 每N笔交易优化一次
-
+  review_interval: 10
 protector:
   enabled: true
-  max_consecutive_losses: 3   # 连续亏损阈值
-  risk_decay: 0.8             # 每次降风险倍数
-  risk_recovery: 1.05         # 每次恢复倍数
+  max_consecutive_losses: 3
+  risk_decay: 0.8
+  risk_recovery: 1.05
+symbol_filter:
+  enabled: true
+  min_notional_5m: 1000
+  vol_spike_ratio: 1.0
+  max_symbols: 50
+  cache_seconds: 60
+regime:
+  enabled: true
+  btc_leader_required: true

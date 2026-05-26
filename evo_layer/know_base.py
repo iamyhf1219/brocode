@@ -35,6 +35,7 @@ class KnowledgeBase:
             CREATE TABLE IF NOT EXISTS rules (
                 id INTEGER PRIMARY KEY AUTOINCREMENT,
                 source TEXT NOT NULL CHECK(source IN ('internal', 'external')),
+                category TEXT NOT NULL DEFAULT '',
                 rule TEXT NOT NULL,
                 confidence REAL DEFAULT 0.5,
                 created_at REAL NOT NULL,
@@ -42,21 +43,30 @@ class KnowledgeBase:
                 active INTEGER DEFAULT 1
             )
         """)
+        # 兼容旧表：如果 category 列不存在则添加
+        try:
+            conn.execute("SELECT category FROM rules LIMIT 0")
+        except sqlite3.OperationalError:
+            conn.execute("ALTER TABLE rules ADD COLUMN category TEXT NOT NULL DEFAULT ''")
         conn.execute("""
             CREATE INDEX IF NOT EXISTS idx_rules_source_active
             ON rules(source, active)
+        """)
+        conn.execute("""
+            CREATE INDEX IF NOT EXISTS idx_rules_category
+            ON rules(category)
         """)
         conn.commit()
 
     # === 双通道写入 ===
 
-    def add_internal(self, rule: str, confidence: float = 0.6):
-        self._add("internal", rule, confidence)
+    def add_internal(self, rule: str, confidence: float = 0.6, category: str = ""):
+        self._add("internal", rule, confidence, category)
 
-    def add_external(self, rule: str, confidence: float = 0.8):
-        self._add("external", rule, confidence)
+    def add_external(self, rule: str, confidence: float = 0.8, category: str = ""):
+        self._add("external", rule, confidence, category)
 
-    def _add(self, source: str, rule: str, confidence: float):
+    def _add(self, source: str, rule: str, confidence: float, category: str = ""):
         now = time.time()
         conn = self._get_conn()
         existing = conn.execute(
@@ -64,18 +74,17 @@ class KnowledgeBase:
             (rule,)
         ).fetchone()
         if existing:
-            # external 覆盖 internal；同来源保留更高置信度
             if (source == "external" and existing[2] == "internal") or \
                (source == existing[2] and confidence > existing[1]):
                 conn.execute(
-                    "UPDATE rules SET confidence=?, source=?, updated_at=? WHERE id=?",
-                    (confidence, source, now, existing[0]),
+                    "UPDATE rules SET confidence=?, source=?, category=?, updated_at=? WHERE id=?",
+                    (confidence, source, category, now, existing[0]),
                 )
         else:
             conn.execute(
-                "INSERT INTO rules (source, rule, confidence, created_at, updated_at) "
-                "VALUES (?,?,?,?,?)",
-                (source, rule, confidence, now, now),
+                "INSERT INTO rules (source, category, rule, confidence, created_at, updated_at) "
+                "VALUES (?,?,?,?,?,?)",
+                (source, category, rule, confidence, now, now),
             )
         conn.commit()
 
@@ -107,10 +116,29 @@ class KnowledgeBase:
         """获取所有活跃规则"""
         conn = self._get_conn()
         rows = conn.execute(
-            "SELECT id, rule, confidence, source FROM rules "
-            "WHERE active=1 ORDER BY source, confidence DESC"
+            "SELECT id, rule, confidence, source, category FROM rules "
+            "WHERE active=1 ORDER BY category, source, confidence DESC"
         ).fetchall()
         return [
-            {"id": r[0], "rule": r[1], "confidence": r[2], "source": r[3]}
+            {"id": r[0], "rule": r[1], "confidence": r[2], "source": r[3], "category": r[4]}
             for r in rows
         ]
+
+    def get_grouped(self) -> list[dict]:
+        """按分类分组返回，每个分组含 category 名和规则列表"""
+        conn = self._get_conn()
+        rows = conn.execute(
+            "SELECT category, rule, confidence, source FROM rules "
+            "WHERE active=1 ORDER BY category, source, confidence DESC"
+        ).fetchall()
+        groups: dict[str, list] = {}
+        order: list[str] = []
+        for r in rows:
+            cat = r[0] or "未分类"
+            if cat not in groups:
+                groups[cat] = []
+                order.append(cat)
+            groups[cat].append({
+                "rule": r[1], "confidence": r[2], "source": r[3],
+            })
+        return [{"category": cat, "rules": groups[cat]} for cat in order]

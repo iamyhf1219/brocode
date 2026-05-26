@@ -8,11 +8,14 @@
 """
 
 import asyncio
+import logging
 from shared.message import Message, MsgType
 from shared.app_state import AppState
 from shared.exceptions import BroCodeError
 from .risk_mgr import RiskManager
 from .circuit_breaker import CircuitBreaker
+
+logger = logging.getLogger(__name__)
 
 
 class RiskLayer:
@@ -44,8 +47,5 @@ class RiskLayer:
                 # 通过 → 推入执行层队列
                 await self.order_queue.put(msg)
             except BroCodeError:
-                # 风控拦截：记录日志
-                import logging
-                logging.getLogger(__name__).info("信号被风控拦截")
-                pass
+                logger.info("信号被风控拦截")
             # 注：非 BroCodeError 会向上抛，触发 TaskGroup 全线停机
